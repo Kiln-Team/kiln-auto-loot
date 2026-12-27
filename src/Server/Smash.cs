@@ -44,6 +44,7 @@
 //     0.2.25: with "Trees with skipped items: Cut down" in effect (cutSkipped, SmashRules.CutsSkippedTrees) the drops
 //     the filter leaves stay on the ground (PickupHold refuses the walk-over pickup), so such a tree comes down for
 //     anything else it gives; one that gives only what the filter leaves still stays.
+using System.Runtime.InteropServices;
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -52,7 +53,9 @@ namespace KilnAutoLoot.Server;
 
 internal sealed class Smash
 {
-    public const long CandidateCacheMs = 250, RetryMs = 1500, GiveUpMs = 30_000;
+    public const long CandidateCacheMs = 250, IdleCandidateCacheMs = 2_000, RetryMs = 1500, GiveUpMs = 30_000;
+    public const double NearMarginMetres = 8.0, CandidateMoveMetres = 4.0;
+    public const long FarMinRecheckMs = 3_000, FarMaxRecheckMs = 8_000;
     public const int MaxTries = 3;
     public const long RunBudgetMicros = 4_000;   // all passes' looks in one server step; a pass goes on in the next
     // Smashing's share of the game's ray budget in one server step, all players together: a quarter of the 64 rays and of
@@ -168,9 +171,23 @@ internal sealed class Smash
     private SmashTable? _table;
     private readonly Func<SmashTable> _loadTable;
 
-    // the Destructible list of the last few hundred ms, shared by every player's Run
+    // the Destructible list of the last few hundred ms (up to IdleCandidateCacheMs when idle), shared by every player's Run
     private IReadOnlyList<EntityId> _candidates = [];
     private long? _candidatesAt;
+    private int _candidatesEntityCount = -1;
+    private long _candidatesGen;
+    private bool _candidatesDirty;
+    private readonly Dictionary<uint, WorldPosition> _lastCandidatePlayerPos = new();
+    private struct SmashPos
+    {
+        public WorldPosition Pos;
+        public bool HasPos;
+        public bool WasFar;
+        public long NextReadMs;
+        public long LastSeenGen;
+    }
+    private readonly Dictionary<uint, SmashPos> _posCache = new();
+    private readonly List<uint> _posPruneBuf = [];
     // per target (a world entity, shared by all players): hits sent and when
     private readonly Dictionary<uint, Tries> _tries = new();
     private long _lastPrune;
@@ -242,6 +259,12 @@ internal sealed class Smash
     {
         _candidates = [];
         _candidatesAt = null;
+        _candidatesEntityCount = -1;
+        _candidatesGen = 0;
+        _candidatesDirty = false;
+        _lastCandidatePlayerPos.Clear();
+        _posCache.Clear();
+        _posPruneBuf.Clear();
         _passes.Clear();
         _recentHits.Clear();
         BeginStep(0);
@@ -377,11 +400,13 @@ internal sealed class Smash
     }
 
     /// <summary>At the start of every server step, before any player's Run or Resume (LootServer.SmashStep): the step's
-    /// smash time and rays start from nothing. Returns the index of the player (of <paramref name="players"/>) who goes
-    /// first in this step: they take turns, so one player's pass that wants every ray never leaves another without.</summary>
-    public int BeginStep(int players)
+    /// smash time and rays start from nothing (or <paramref name="usedMicros"/> already spent by LootLoop in this step).
+    /// Returns the index of the player (of <paramref name="players"/>) who goes first in this step: they take turns, so
+    /// one player's pass that wants every ray never leaves another without.</summary>
+    public int BeginStep(int players, long usedMicros = 0)
     {
-        _stepMicros = _stepRayMicros = 0;
+        _stepMicros = usedMicros > 0 ? usedMicros : 0;
+        _stepRayMicros = 0;
         _stepRays = 0;
         if (players <= 0) return _turn = 0;
         return _turn = (_turn + 1) % players;
@@ -429,15 +454,31 @@ internal sealed class Smash
         {
             if (!pass.HasCandidates)
             {
-                if (_candidatesAt is not { } cat || now - cat >= CandidateCacheMs)
+                var entityCount = _world.EntityCount();
+                var age = _candidatesAt is { } cat ? now - cat : long.MaxValue;
+                var moved = !_lastCandidatePlayerPos.TryGetValue(player.Value, out var lastPos) ||
+                            DistSq(lastPos, position) >= CandidateMoveMetres * CandidateMoveMetres;
+                var needRefresh = _candidatesAt is null ||
+                                  age >= IdleCandidateCacheMs ||
+                                  (age >= CandidateCacheMs &&
+                                   (_candidatesDirty || entityCount < 0 || entityCount != _candidatesEntityCount || moved));
+                if (needRefresh)
                 {
                     _candidates = _world.Candidates();
                     _candidatesAt = now;
+                    _candidatesEntityCount = entityCount;
+                    _candidatesDirty = false;
+                    _candidatesGen++;
+                    _lastCandidatePlayerPos[player.Value] = position;
+                }
+                else if (moved)
+                {
+                    _lastCandidatePlayerPos[player.Value] = position;
                 }
                 // Snapshot into the pass's own buffer: KilnSmashWorld.Candidates() reuses one List on its next call.
                 CopyCandidates(_candidates, pass.Candidates);
                 pass.HasCandidates = true;
-                if (pass.Candidates.Count > 0)
+                if (pass.Candidates.Count > 0 && needRefresh)
                 {
                     budgetUsed = true;
                     if (_stepMicros + (_micros() - started) >= RunBudgetMicros)
@@ -452,24 +493,70 @@ internal sealed class Smash
             var radius = (double)sw.Radius;
             var rp = radius + 1e-6;
             var radiusSq = rp * rp;
+            var nearRadius = radius + NearMarginMetres;
+            var nearRadiusSq = nearRadius * nearRadius;
             var scanned = 0;
+            var cheap = 0;
             while (pass.ScanAt < candidates.Count)
             {
-                if (scanned > 0 && _stepMicros + (_micros() - started) >= RunBudgetMicros)
-                {
-                    LastRun = new RunWork(0, 0, 0, 0, 0, true);
-                    _stepMicros += _micros() - started;
-                    return;
-                }
                 var e = candidates[pass.ScanAt++];
-                scanned++;
-                budgetUsed = true;
-                if (!_world.TryGetPosition(e, out var p)) continue;
-                double dx = p.X - position.X, dy = p.Y - position.Y, dz = p.Z - position.Z;
-                var d2 = dx * dx + dy * dy + dz * dz;
-                if (d2 > radiusSq) continue;
-                var d = Math.Sqrt(d2);
-                if (d <= radius) pass.HitsBuf.Add((d, e));
+                ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(_posCache, e.Value, out var exists);
+                entry.LastSeenGen = _candidatesGen;
+                var needRead = !exists || (!entry.HasPos
+                    ? now >= entry.NextReadMs
+                    : (DistSq(entry.Pos, position) <= nearRadiusSq || now >= entry.NextReadMs));
+                if (needRead)
+                {
+                    if ((scanned > 0 || budgetUsed) && _stepMicros + (_micros() - started) >= RunBudgetMicros)
+                    {
+                        pass.ScanAt--;
+                        LastRun = new RunWork(0, 0, 0, 0, 0, true);
+                        _stepMicros += _micros() - started;
+                        return;
+                    }
+                    scanned++;
+                    budgetUsed = true;
+                    var wasFar = exists && entry.WasFar;
+                    if (!_world.TryGetPosition(e, out var p))
+                    {
+                        entry.HasPos = false;
+                        entry.WasFar = false;
+                        entry.NextReadMs = now + 2_000;
+                        continue;
+                    }
+                    entry.Pos = p;
+                    entry.HasPos = true;
+                    var d2 = DistSq(p, position);
+                    if (d2 <= nearRadiusSq)
+                    {
+                        entry.WasFar = false;
+                        entry.NextReadMs = now;
+                        if (d2 <= radiusSq)
+                        {
+                            var d = Math.Sqrt(d2);
+                            if (d <= radius) pass.HitsBuf.Add((d, e));
+                        }
+                    }
+                    else
+                    {
+                        var excess = Math.Sqrt(d2) - radius;
+                        var interval = Math.Clamp((long)(excess * 50.0), FarMinRecheckMs, FarMaxRecheckMs);
+                        entry.NextReadMs = wasFar
+                            ? now + interval
+                            : now + 1 + (long)(((ulong)e.Value * 2654435761u) % (ulong)interval);
+                        entry.WasFar = true;
+                    }
+                }
+                else if (++cheap >= CandidateIndex.CheapTurn)
+                {
+                    cheap = 0;
+                    if ((scanned > 0 || budgetUsed) && _stepMicros + (_micros() - started) >= RunBudgetMicros)
+                    {
+                        LastRun = new RunWork(0, 0, 0, 0, 0, true);
+                        _stepMicros += _micros() - started;
+                        return;
+                    }
+                }
             }
             if (pass.HitsBuf.Count > 1) pass.HitsBuf.Sort(CompareHitDist);
             for (var i = 0; i < pass.HitsBuf.Count; i++) pass.InReach.Add(pass.HitsBuf[i].Id);
@@ -611,6 +698,8 @@ internal sealed class Smash
             recent.Enqueue(now);
             Remember(target, now);
             _known.Remove(target.Entity.Value);   // a hit target breaks and its id may come back as another: read it anew
+            _posCache.Remove(target.Entity.Value);
+            _candidatesDirty = true;
             ProbeTrace.Note(target.Entity, $"smash: hit as {kind}");
             _world.Hit(player, target, kind);
             Hit?.Invoke(target, kind, sw);
@@ -619,10 +708,17 @@ internal sealed class Smash
         _stepMicros += _micros() - started;
     }
 
+    private static double DistSq(WorldPosition a, WorldPosition b)
+    {
+        double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
     public void PlayerLeft(EntityId player)
     {
         _passes.Remove(player.Value);   // the tries belong to the targets
         _recentHits.Remove(player.Value);
+        _lastCandidatePlayerPos.Remove(player.Value);
     }
 
     /// <summary>The player left the world (Players.Left; <see cref="PlayerLeft"/> also runs while one is dead or loading):
@@ -745,5 +841,13 @@ internal sealed class Smash
         _lastPrune = now;
         foreach (var (id, tr) in _tries)
             if (now - tr.LastMs > GiveUpMs * 2 && now >= tr.IgnoreUntilMs) _tries.Remove(id);
+        if (_posCache.Count > 0 && _candidatesGen > 2)
+        {
+            _posPruneBuf.Clear();
+            foreach (var (id, entry) in _posCache)
+                if (_candidatesGen - entry.LastSeenGen > 2) _posPruneBuf.Add(id);
+            for (var i = 0; i < _posPruneBuf.Count; i++) _posCache.Remove(_posPruneBuf[i]);
+            _posPruneBuf.Clear();
+        }
     }
 }

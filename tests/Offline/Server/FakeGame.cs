@@ -153,6 +153,8 @@ internal sealed class FakeGame : IGame
         return Entities.Values.Where(e => e.Components.Contains(component)).Select(e => e.Id).ToList();
     }
 
+    public int EntityCount() => Entities.Count;
+
     // as Nearby.Within: one position read per candidate, nearest first
     public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) =>
         candidates.Select(c => (Id: c, At: PositionOf(c)))

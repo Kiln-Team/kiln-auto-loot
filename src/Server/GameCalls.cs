@@ -104,6 +104,8 @@ internal sealed class GameCalls(IGame game, Func<long> micros) : IGame
         return r;
     }
 
+    public int EntityCount() => game.EntityCount();
+
     public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius)
     {
         var t0 = Start();

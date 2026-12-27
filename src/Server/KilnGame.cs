@@ -56,6 +56,8 @@ internal sealed class KilnGame(Action<string> logOnce, AltarZones? altars = null
 
     public IReadOnlyList<EntityId> Find(string component) => World.Find(component);
 
+    public int EntityCount() => World.EntityCount;
+
     public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) =>
         Nearby.Within(candidates, at, radius);
 

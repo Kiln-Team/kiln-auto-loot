@@ -174,7 +174,7 @@ internal sealed class LootLoop
         Func<long>? micros = null)
     {
         _micros = micros ?? StopwatchMicros;
-        _index = new CandidateIndex(game, _micros);
+        _index = new CandidateIndex(game, clock, _micros);
         _calls = new GameCalls(game, _micros);
         _game = _calls;
         _clock = clock;
@@ -451,6 +451,12 @@ internal sealed class LootLoop
             p.Pickups.ClearTake(key);
         }
     }
+
+    /// <summary>Signals that world candidate membership may have changed (e.g. a smash hit).</summary>
+    public void NotifyWorldChanged() => _index.MarkDirty();
+
+    /// <summary>Signals that an entity's state or components changed (e.g. an enemy died and became a corpse).</summary>
+    public void NotifyEntityChanged(EntityId entity) => _index.InvalidateEntity(entity);
 
     /// <summary>At the world's stop: every per-world and per-player state goes (gather focus, command budgets, pending
     /// hand takes with it).</summary>

@@ -13,6 +13,8 @@ internal interface ISmashWorld
 {
     /// <summary>Every entity with a component all smash targets have (Destructible): one map pass, shared by all players.</summary>
     IReadOnlyList<EntityId> Candidates();
+    /// <summary>Total entities in the server world (World.EntityCount: one memory read), or -1 when unknown.</summary>
+    int EntityCount() => -1;
     IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius);
     SmashTarget? Inspect(EntityId entity);
     /// <summary>SpawnTime: distinguishes game-spawned entities (whose Kiln serial is zero) under reused ids.</summary>
@@ -74,6 +76,8 @@ internal sealed class KilnSmashWorld(AltarZones? altars = null) : ISmashWorld
             if (_union.Add(e)) _all.Add(e);
         return _all;
     }
+
+    public int EntityCount() => World.EntityCount;
 
     public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) =>
         Nearby.Within(candidates, at, radius);

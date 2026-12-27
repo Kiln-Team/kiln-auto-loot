@@ -365,6 +365,8 @@ public sealed class PerformanceRegressionTests(ITestOutputHelper output)
             return ids;
         }
 
+        public int EntityCount() => inner.EntityCount();
+
         public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) =>
             inner.Within(candidates, at, radius);
 

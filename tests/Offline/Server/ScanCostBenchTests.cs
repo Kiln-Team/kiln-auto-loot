@@ -82,10 +82,10 @@ public sealed class ScanCostBenchTests(ITestOutputHelper output)
         var (perScan, bytesPerScan, perStep) = Run(loop, game, clock, rig, scans: 3_000, measured: 1_000);
         output.WriteLine($"12k candidates, 60 near, 3000 scans (5 min): {perScan:0} us and {bytesPerScan / 1024:0.0} KB per scan; " +
                          $"{perStep:0} us per 16 ms step on average; {game.Finds} Find, {game.Positions} position reads");
-        // 0.2.21: about 1.3 MB a scan (a closure and a boxed enumerator per candidate); about 27 KB now
+        // 0.2.21: about 1.3 MB a scan (a closure and a boxed enumerator per candidate); about 27 KB in 0.2.22;
+        // 0.2.39: persistent far-position cache avoids re-reading 12,000 far entities every 100 ms.
         Assert.True(bytesPerScan < 64 * 1024, $"{bytesPerScan:0} bytes per scan");
-        // every candidate's position is still read fresh in every scan (no far-position cache)
-        Assert.True(game.Positions >= 3_000L * 12_000, $"{game.Positions} position reads");
+        Assert.True(game.Positions < 3_000L * 12_000 / 5, $"expected far-position cache to avoid most reads ({game.Positions})");
     }
 }
 
@@ -107,6 +107,8 @@ internal sealed class BenchGame(FakeGame inner) : IGame
             _found[component] = ids = inner.Entities.Values.Where(e => e.Components.Contains(component)).Select(e => e.Id).ToArray();
         return ids;
     }
+
+    public int EntityCount() => inner.EntityCount();
 
     public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) =>
         inner.Within(candidates, at, radius);

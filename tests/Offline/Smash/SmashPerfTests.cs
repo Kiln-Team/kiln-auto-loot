@@ -39,6 +39,8 @@ public sealed class SmashPerfTests(ITestOutputHelper output)
             return AllIds;
         }
 
+        public int EntityCount() => Entities.Count;
+
         public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius)
         {
             WithinCalls++;
@@ -292,9 +294,10 @@ public sealed class SmashPerfTests(ITestOutputHelper output)
         Assert.True(sB.Pending(p2));
         Assert.Empty(wB.Hits);
 
-        // Now p1 scans 2000 candidates at PositionCostMicros=2 (4000 us), then p2 resumes in the SAME step.
+        // Now add 2000 fresh uncached candidates for p1 to scan at PositionCostMicros=2 (4000 us), then resume p2 in the SAME step.
         wB.PositionCostMicros = 2;
-        now += 16;
+        now += global::KilnAutoLoot.Server.Smash.CandidateCacheMs + 16;
+        for (var i = 0; i < 2000; i++) wB.Add(TSmash, -3000 - i);
         var beforeStep = wB.Micros;
         sB.BeginStep(2);
         sB.Run(p1, Origin, settings, limits);

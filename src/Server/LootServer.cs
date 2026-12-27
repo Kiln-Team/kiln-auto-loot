@@ -65,6 +65,7 @@ internal sealed class LootServer
     private readonly List<uint> _blastPlayers = [];                // SyncBlastPlayers' list (kept to spare one a step)
     private Action<BlastShot, string?, IReadOnlyDictionary<byte, long>, IReadOnlyList<(uint Item, int Count)>>? _blastLine;
     private Action<SmashTarget, SmashKind, SmashSwitches>? _smashHitLine;
+    private Action<SmashTarget, SmashKind, SmashSwitches>? _smashNotifyHit;
     private Action<EntityId, Guid?, string>? _smashLeftLine;
     private EntityId _smashPlayer;
     private readonly List<EventSubscription> _subscriptions = [];
@@ -118,6 +119,11 @@ internal sealed class LootServer
         _subscriptions.Add(Events.On<LootEvent>(OnLootGuard, EventPriority.Lowest));
         _subscriptions.Add(Events.On<ItemPickupEvent>(OnItemPickup));
         _subscriptions.Add(Events.On<ItemTossEvent>(e => Salvage(s => s.Tossed(e))));
+        try
+        {
+            _subscriptions.Add(Events.On<EntityDeathEvent>(e => { if (_enabled) _loop?.NotifyEntityChanged(e.Victim); }));
+        }
+        catch (Exception) { }   // kiln.combat unavailable: periodic list refresh still sees corpses
         // loose items mods spawn through Kiln: a ground pickup from one is never ground loot; followed only with automatic
         // salvage on (off in 0.2.21: the rules only mark, and nothing is subscribed)
         _spawnError = AutoSalvage.On ? null : "automatic salvage is off";
@@ -821,16 +827,18 @@ internal sealed class LootServer
         var now = _clock.NowMs;
         var limits = _config.Value.Limits;
         var lootBusy = _loop.LastStepMicros >= LootLoop.StepBudgetMicros / 2;
+        var lootFull = _loop.LastStepMicros >= LootLoop.StepBudgetMicros;
         _smashOrder.Clear();
         foreach (var (entity, state) in _loop.Players) _smashOrder.Add((entity, state));
-        var first = _smash.BeginStep(_smashOrder.Count);
+        var first = _smash.BeginStep(_smashOrder.Count, _loop.LastStepMicros);
         for (var i = 0; i < _smashOrder.Count; i++)
         {
             var (entity, state) = _smashOrder[(first + i) % _smashOrder.Count];
             var pending = _smash.Pending(entity);
             var due = now >= state.NextSmashMs;
             if (!due && !pending) continue;
-            // Do not pile Smash discovery onto a tick where LootLoop already used >= 2 ms; wait 1 tick for an idle step.
+            // Do not pile Smash discovery/resume onto a tick where LootLoop already used its step budget; wait 1 tick.
+            if (lootFull) continue;
             if (!pending && lootBusy && now - state.NextSmashMs < 100) continue;
             if (!_loop.Acts(entity)) continue;   // nothing before their own settings
             if (due) state.NextSmashMs = now + 1000;
@@ -842,12 +850,16 @@ internal sealed class LootServer
             if (_config.Value.CounterLog)
             {
                 _smashPlayer = entity;
-                _smash.Hit = _smashHitLine ??= (t, kind, sw) => SmashLine(_smashPlayer, t, kind, sw);
+                _smash.Hit = _smashHitLine ??= (t, kind, sw) =>
+                {
+                    _loop?.NotifyWorldChanged();
+                    SmashLine(_smashPlayer, t, kind, sw);
+                };
                 _smash.Skipped = _smashLeftLine ??= SmashLeftLine;
             }
             else
             {
-                _smash.Hit = null;
+                _smash.Hit = _smashNotifyHit ??= (_, _, _) => _loop?.NotifyWorldChanged();
                 _smash.Skipped = null;
             }
             var started = LootLoop.StopwatchMicros();

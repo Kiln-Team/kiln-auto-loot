@@ -88,6 +88,9 @@ internal interface IGame
     /// <summary>World.Find: every entity with the component. One map pass; the loop calls it once per scan.</summary>
     IReadOnlyList<EntityId> Find(string component);
 
+    /// <summary>Total entities in the server world (World.EntityCount: one memory read), or -1 when unknown.</summary>
+    int EntityCount() => -1;
+
     /// <summary>Nearby.Within: the candidates within <paramref name="radius"/> of a point, nearest first.</summary>
     IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius);
 

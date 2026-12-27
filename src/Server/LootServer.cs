@@ -100,6 +100,7 @@ internal sealed class LootServer
     private string? _spawnError;      // why the spawn subscription failed (null: subscribed)
     private EventSubscription? _pickupSubscription;   // lazy walk-over pickup subscription: active only when a player holds skipped drops or uses salvage rules
     private string? _pickupError;     // why the walk-over pickup subscription failed (null: available / not failed)
+    private long _retryPickupMs;
     private bool? _holdWorksSaid;     // what kiln.log last said about keeping walk-over pickups on the ground (null: nothing yet)
     private long _nextHeldLine, _heldAtLine;
     private const long HeldLineMs = 60_000;   // the "pickup: ... stays on the ground" line at most once a minute
@@ -181,6 +182,7 @@ internal sealed class LootServer
         _hostPersonal = (player, settings.Clone());
         if (_loop is null) return;   // applied when the world starts
         _loop.SetPersonal(player, settings.Clone());
+        SyncPickupHolds();
         SettingsLine(player, "host");
         SendInfo(player);
     }
@@ -317,6 +319,7 @@ internal sealed class LootServer
 #pragma warning restore KILN121
         if (_hostPersonal is { } lp) _loop.SetPersonal(lp.Player, lp.Settings.Clone());
         if (_hostWindow is { } lw) _loop.SetWindowOpen(lw.Player, lw.Open);
+        SyncPickupHolds();
         var loop = _loop;
         _salvage = new SalvageServer(Data, _clock, p => loop.SettingsOf(p), () => _config?.Value.Limits, SendSalvage, KeyLine);
         Salvage(s => s.StartWorld());
@@ -355,7 +358,8 @@ internal sealed class LootServer
         DisposePickupSubscription();
         StopPulls();
         _blast?.Stop();
-        _holdWorksSaid = null;
+        _hostPersonal = null;
+        _hostWindow = null;
         _nextHeldLine = _heldAtLine = 0;
         if (_enabled)
         {
@@ -384,6 +388,7 @@ internal sealed class LootServer
         if (!_enabled) return;
         WorldData.Apply(s);
         _loop.Configure(s);
+        SyncPickupHolds();
         foreach (var p in _loop.Players.Keys) SendInfo(p);
     }
 
@@ -393,11 +398,10 @@ internal sealed class LootServer
     {
         if (!_running || !_looting || _loop is null) return;
         _loop.Join(p.Entity);
-        if (IsHostPlayer(p.Entity))
-        {
-            if (_hostPersonal is { } lp && lp.Player == p.Entity) _loop.SetPersonal(lp.Player, lp.Settings.Clone());
-            SendInfo(p.Entity);
-        }
+        var host = IsHostPlayer(p.Entity);
+        if (host && _hostPersonal is { } lp && lp.Player == p.Entity) _loop.SetPersonal(lp.Player, lp.Settings.Clone());
+        SyncPickupHolds();
+        if (host) SendInfo(p.Entity);
     }
 
     private void OnLeft(Player p)
@@ -409,6 +413,7 @@ internal sealed class LootServer
         Salvage(s => s.Left(p.Entity));
         if (_loop is null) return;
         _loop.Leave(p.Entity);
+        SyncPickupHolds();
         if (_enabled) _smash.PlayerGone(p.Entity);
     }
 
@@ -429,13 +434,17 @@ internal sealed class LootServer
     private void RunCommand(EntityId player, CommandKind kind)
     {
         if (!_running || _loop is null) return;
-        if (_loop.Command(player, kind, apply: _enabled && _looting).Reply) SendInfo(player);
+        if (!_loop.Command(player, kind, apply: _enabled && _looting).Reply) return;
+        SyncPickupHolds();
+        SendInfo(player);
     }
 
     private void ApplySettings()
     {
         if (_loop is null) return;
-        foreach (var (player, read) in _loop.ApplyQueuedSettings())
+        var changes = _loop.ApplyQueuedSettings();
+        if (changes.Count != 0) SyncPickupHolds();
+        foreach (var (player, read) in changes)
         {
             if (!read && _badJsonLogged.Add(player))
                 Log?.Warn($"Kiln Auto Loot: player {player} sent settings that do not read; keeping the previous ones");
@@ -611,6 +620,8 @@ internal sealed class LootServer
     /// the Any check runs before that.</summary>
     private void OnPickingUp(ItemPickingUpEvent e)
     {
+        // A pending install can become available between the settings change and the first decision.
+        if (_holdWorksSaid == false) SyncPickupHolds();
         if (_hold.Any && !e.Canceled && HoldsPickingUp(_loop, _hold, e))
         {
             e.Cancel();
@@ -682,62 +693,56 @@ internal sealed class LootServer
         }
     }
 
-    /// <summary>Whether this server can keep walk-over pickups on the ground now (the subscription took, and Kiln's
-    /// events.pickup is on: it may still be waiting for its hook early in a world). kiln.log says so at the first step of
-    /// a world and whenever it changes.</summary>
-    private bool HoldWorks()
+    // Tick thread only (host changes arrive via the scheduler). Sync at the change, before replying, and in
+    // Pre for defaults taking effect, capability transitions and retries. A pending hook needs a subscriber too,
+    // but never authorize cutting a skipped tree until the pickup handler is actually available.
+    private void SyncPickupHolds()
     {
-        var works = _pickupError is null && Capabilities.Is(PickupCapability);
+        if (!_enabled || !_looting || _loop is null || _config is null) return;
+        var limits = _config.Value.Limits;
+        var wanted = false;
+        foreach (var (entity, state) in _loop.Players)
+        {
+            if (string.IsNullOrWhiteSpace(state.Settings.SalvageRules) &&
+                !(SmashRules.CutsSkippedTrees(state.Settings, limits, true) && _loop.Acts(entity))) continue;
+            wanted = true;
+            break;
+        }
+        if (!wanted)
+        {
+            _hold.ReleaseAll();   // reopen remembered refusals even if another mod keeps the hook installed
+            DisposePickupSubscription();
+            return;
+        }
+        if (_pickupSubscription is not { Active: true } && _clock.NowMs >= _retryPickupMs)
+        {
+            try
+            {
+                _pickupSubscription = Events.On<ItemPickingUpEvent>(OnPickingUp);
+                _pickupError = null;
+                _retryPickupMs = 0;
+            }
+            catch (Exception e)
+            {
+                _pickupError = e.Message;
+                _retryPickupMs = _clock.NowMs + 1000;
+            }
+        }
+        var works = _pickupSubscription is { Active: true } && Capabilities.Is(PickupCapability);
+        foreach (var (entity, state) in _loop.Players)
+            _hold.Set(state, SmashRules.CutsSkippedTrees(state.Settings, limits, works) && _loop.Acts(entity));
         if (works != _holdWorksSaid)
         {
             _holdWorksSaid = works;
             KeyLine(PickupHold.WorksLine(works, works ? null : _pickupError ?? Capabilities.Why(PickupCapability)));
         }
-        return works;
-    }
-
-    /// <summary>Sync every player's pickup rule before any failure-prone loot or smash work, so a failed game read or
-    /// another player's failed smash cannot prevent a changed choice/filter from reopening remembered refusals. Also
-    /// subscribes/unsubscribes ItemPickingUpEvent on demand so kiln.decisions does not scan PickupItemZone every step
-    /// when no player holds skipped tree drops or configures salvage rules.</summary>
-    private void SyncPickupHolds()
-    {
-        if (_loop is null || _config is null) return;
-        var limits = _config.Value.Limits;
-        var holdWorks = HoldWorks();
-        var anySalvageRules = false;
-        foreach (var (entity, state) in _loop.Players)
-        {
-            _hold.Set(state, SmashRules.CutsSkippedTrees(state.Settings, limits, holdWorks) && _loop.Acts(entity));
-            if (!anySalvageRules && !string.IsNullOrWhiteSpace(state.Settings.SalvageRules)) anySalvageRules = true;
-        }
-        var wantPickup = _hold.Any || anySalvageRules;
-        if (wantPickup)
-        {
-            if (_pickupSubscription is null && holdWorks)
-            {
-                try
-                {
-                    _pickupSubscription = Events.On<ItemPickingUpEvent>(OnPickingUp);
-                }
-                catch (Exception e)
-                {
-                    _pickupError = e.Message;
-                    _hold.ReleaseAll();
-                    Log?.Info($"Kiln Auto Loot: no walk-over pickup events ({e.Message}); salvage rules see loot interactions only, and " +
-                              "\"Trees with skipped items: Cut down\" leaves those trees standing");
-                    HoldWorks();
-                }
-            }
-        }
-        else
-        {
-            DisposePickupSubscription();
-        }
     }
 
     private void DisposePickupSubscription()
     {
+        _retryPickupMs = 0;
+        _pickupError = null;
+        _holdWorksSaid = null;
         var sub = _pickupSubscription;
         if (sub is null) return;
         _pickupSubscription = null;

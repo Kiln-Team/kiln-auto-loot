@@ -53,6 +53,7 @@ namespace KilnAutoLoot.Server;
 
 internal sealed class Smash
 {
+    private const int CheapTurn = 64;   // time check after this many cached positions
     public const long CandidateCacheMs = 250, IdleCandidateCacheMs = 3_000, RetryMs = 1500, GiveUpMs = 30_000;
     public const double NearMarginMetres = 8.0, CandidateMoveMetres = 4.0;
     public const long FarMinRecheckMs = 3_000, FarMaxRecheckMs = 15_000;
@@ -547,7 +548,7 @@ internal sealed class Smash
                         entry.WasFar = true;
                     }
                 }
-                else if (++cheap >= CandidateIndex.CheapTurn)
+                else if (++cheap >= CheapTurn)
                 {
                     cheap = 0;
                     if ((scanned > 0 || budgetUsed) && _stepMicros + (_micros() - started) >= RunBudgetMicros)

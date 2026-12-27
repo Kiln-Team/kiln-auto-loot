@@ -142,7 +142,7 @@ internal sealed class KilnSmashWorld(AltarZones? altars = null) : ISmashWorld
         }
         var r = Queries.VoxelLineOfSight(player, target, options);
         if (r is { Ok: true }) return r.Visible ? Sight.Visible : Sight.Hidden;
-        if (KilnGame.AskNextStep(r?.Reason)) return Sight.Later;
+        if (DoorSight.AskNextStep(r?.Reason)) return Sight.Later;
         LastSightRefusal = r?.Reason;
         return Sight.Unknown;
     }

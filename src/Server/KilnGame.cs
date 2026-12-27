@@ -477,7 +477,7 @@ internal sealed class KilnGame(Action<string> logOnce, AltarZones? altars = null
     /// 0.2.22, Kiln's list of doors being rebuilt (DoorIndexUnavailable, Kiln 0.2.0-dev.32.12: entities came or went
     /// since its last look; ask again after its next refresh, a few steps later): no answer, but no reason to leave the
     /// target for a whole retry either.</summary>
-    internal static bool AskNextStep(string? reason) => reason is "BudgetExceeded" or "FrameBudget" or DoorSight.IndexUnavailable;
+    internal static bool AskNextStep(string? reason) => DoorSight.AskNextStep(reason);
 
     /// <summary>kiln.log's line (once a world) for line of sight without an answer: <paramref name="reason"/> is the
     /// check's own (NotLoaded while a world loads, ...), null when the server has no check (<paramref name="why"/>

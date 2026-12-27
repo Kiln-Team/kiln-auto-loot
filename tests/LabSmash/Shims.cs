@@ -5,6 +5,7 @@ namespace KilnAutoLoot
 {
     internal sealed class Data
     {
+        public Core.ItemTable Items { get; } = Core.ItemTable.Empty();
         public Server.SmashTable Smash { get; init; } = Server.SmashTable.Empty;
     }
 }

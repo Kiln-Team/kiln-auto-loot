@@ -30,6 +30,8 @@ internal static class DoorSight
     /// <summary>The refusal of an incomplete list of doors: no answer yet, ask again after Kiln's next refresh.</summary>
     internal const string IndexUnavailable = "DoorIndexUnavailable";
 
+    internal static bool AskNextStep(string? reason) => reason is "BudgetExceeded" or "FrameBudget" or IndexUnavailable;
+
     /// <summary>A door's name when Kiln gave none (Kiln's DisplayName is never empty; this is for a shape it lacks).</summary>
     internal const string Unnamed = "door";
 

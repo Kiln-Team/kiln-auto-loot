@@ -82,6 +82,52 @@ public sealed class DiscoveryReviewTests
     }
 
     [Fact]
+    public void An_explicit_replacement_also_discards_the_zero_stamp_template()
+    {
+        var rig = new LoopRig(s => s.OpenDelay = 0);
+        var old = rig.Game.Add(LoopRig.Unknown, 1, [LootLoop.PickupComponent]);
+        old.SpawnStamp = 0;
+        rig.Loop.Scan();
+        Assert.NotNull(rig.Loop.Cached(old.Id));
+        rig.Game.Reuse(old.Id, LoopRig.Twig, 1, [], pickupItem: 1).SpawnStamp = 0;
+        rig.Loop.NotifyEntityChanged(old.Id);
+        Assert.Null(rig.Loop.Cached(old.Id));
+        rig.ScanAfter(100);
+        Assert.Contains(rig.Game.Loots, l => l.Host == old.Id);
+    }
+
+    [Fact]
+    public void A_second_pickup_under_the_same_id_does_not_inherit_the_first_take_delay()
+    {
+        var rig = new LoopRig(s => s.OpenDelay = 0);
+        var first = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 1);
+        first.SpawnStamp = 0;
+        first.Serial = 0;
+        rig.Loop.Scan();
+        Assert.Single(rig.Game.Loots);
+        var next = rig.Game.Reuse(first.Id, LoopRig.Twig, 1, [], pickupItem: 1);
+        next.SpawnStamp = 0;
+        next.Serial = 0;
+        rig.Loop.NotifyEntityChanged(first.Id);
+        rig.ScanAfter(100);
+        Assert.Equal(2, rig.Game.Loots.Count);
+    }
+
+    [Fact]
+    public void A_player_who_left_during_a_sliced_snapshot_does_not_reappear_as_a_default_player()
+    {
+        var rig = new LoopRig();
+        var second = rig.Game.AddPlayer(x: 400);
+        rig.Loop.SetPersonal(second, new PersonalSettings());
+        rig.Game.PlayerCostMicros = LootLoop.StepBudgetMicros;
+        rig.StepAfter();
+        rig.Loop.Leave(second);
+        rig.Game.PlayerList.RemoveAt(1);
+        for (var i = 0; i < 20; i++) rig.StepAfter();
+        Assert.DoesNotContain(second, rig.Loop.Players.Keys);
+    }
+
+    [Fact]
     public void Runtime_bags_without_movement_components_are_live_in_both_real_adapters()
     {
         using var kiln = new Kiln.TestKit.KilnHarness();

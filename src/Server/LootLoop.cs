@@ -230,7 +230,13 @@ internal sealed class LootLoop
     }
 
     /// <summary>The player left: every state of theirs goes, the gather focus with it.</summary>
-    public void Leave(EntityId player) => _players.Remove(player);
+    public void Leave(EntityId player)
+    {
+        if (!_players.Remove(player) || _players.Count != 0) return;
+        // No lifecycle watch while the world is empty. A new player may join before the next scan.
+        _index.DiscardPositions();
+        _templates.Clear();
+    }
 
     /// <summary>A player's own settings (PersonalMsg, or the host's window). Null = keep the previous ones (bad JSON).
     /// <paramref name="skipIds"/>: the item ids the player's game matched the skip list to (PersonalMsg.SkipIds), added
@@ -456,7 +462,22 @@ internal sealed class LootLoop
     public void NotifyWorldChanged() => _index.MarkDirty();
 
     /// <summary>Signals that an entity's state or components changed (e.g. an enemy died and became a corpse).</summary>
-    public void NotifyEntityChanged(EntityId entity) => _index.InvalidateEntity(entity);
+    public void NotifyEntityChanged(EntityId entity)
+    {
+        _index.InvalidateEntity(entity);
+        if (!_templates.Remove(entity, out var old)) return;
+        var key = KeyOf(entity, old.Serial);
+        foreach (var p in _players.Values)
+        {
+            p.Visits.Forget(key);
+            p.Pickups.Forget(key);
+            p.Sight.Remove(key);
+            p.PendingSight.Remove(key);
+            p.MoveRetryAt.Remove(key);
+            p.Stalls.Remove(key);
+            p.LivestockNext.Remove(key);
+        }
+    }
 
     /// <summary>At the world's stop: every per-world and per-player state goes (gather focus, command budgets, pending
     /// hand takes with it).</summary>
@@ -677,7 +698,9 @@ internal sealed class LootLoop
                     {
                         var gp = _prepPlayers[_prepIdx++];
                         _playerIds.Add(gp.Entity);
-                        Join(gp.Entity);
+                        // A leave can arrive between two preparation turns. Never recreate an absent
+                        // player (and their default rules) from an earlier step's snapshot.
+                        if (!LivePlayer(gp.Entity).Entity.IsNone) Join(gp.Entity);
                         return true;
                     }
                     _playersInit = false;
@@ -685,7 +708,8 @@ internal sealed class LootLoop
                     for (var i = 0; i < _prepPlayers.Count; i++)
                     {
                         var gp = _prepPlayers[i];
-                        _reachOf.Add((gp.Position, Reach(Join(gp.Entity).Settings)));
+                        if (_players.TryGetValue(gp.Entity, out var active))
+                            _reachOf.Add((gp.Position, Reach(active.Settings)));
                     }
                     _index.Begin(_reachOf);
                     _step.Players = _prepPlayers.Count;
@@ -697,7 +721,11 @@ internal sealed class LootLoop
                     while (_prepRotateIdx < _prepPlayers.Count)
                     {
                         var gp = _prepPlayers[(_prepRotateIdx + _rotate) % _prepPlayers.Count];
-                        var p = Join(gp.Entity);
+                        if (!_players.TryGetValue(gp.Entity, out var p))
+                        {
+                            _prepRotateIdx++;
+                            continue;
+                        }
                         _prepPlayer = p;
                         _prepGp = gp;
                         Counters.PlayerScans++;

@@ -72,6 +72,9 @@ public sealed class PickupTracker
         return true;
     }
 
+    /// <summary>The id now names a new pickup, even when neither entity had a spawn stamp.</summary>
+    internal void Forget(ulong pickup) => _byKey.Remove(pickup);
+
     /// <summary>Call after the take for this pickup was sent.</summary>
     public void Taken(ulong pickup)
     {

@@ -166,6 +166,22 @@ public sealed class DiscoveryReviewTests
     }
 
     [Fact]
+    public void The_server_signal_replaces_an_id_inside_a_warm_far_partition()
+    {
+        var rig = Far();
+        var server = new LootServer(rig.Data);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(LootServer).GetField("_loop", flags)!.SetValue(server, rig.Loop);
+        var change = typeof(LootServer).GetMethod("EntityChanged", flags)!.CreateDelegate<Action<EntityId>>(server);
+        var old = rig.Game.Add(LoopRig.Unknown, 3020, [LootLoop.PickupComponent]);
+        rig.Loop.Scan();
+        var twig = rig.Game.Reuse(old.Id, LoopRig.Twig, 0.5, [], pickupItem: 0);
+        change(twig.Id);
+        rig.ScanAfter(100);
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
+    }
+
+    [Fact]
     public void Repeated_cell_churn_reclaims_old_positions_and_reset_drops_the_last_batch()
     {
         var game = new FakeGame();

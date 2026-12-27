@@ -18,7 +18,7 @@ internal sealed class LootServer
     {
         Data = data;
         _altars = new AltarZones();
-        _smash = new Smash(data, new KilnSmashWorld(_altars));
+        _smash = new Smash(data, new KilnSmashWorld(_altars, DiscoveryCount));
         _hold = new PickupHold(ReevaluatePickup, _altars.Contains);
     }
 
@@ -235,7 +235,7 @@ internal sealed class LootServer
     public void SetLocalWindowOpen(EntityId player, bool open)
     {
         _hostWindow = (player, open);
-        _loop?.SetWindowOpen(player, open);
+        SetWindow(player, open);
     }
 
     // ---------------------------------------------------------------- world lifecycle
@@ -280,7 +280,7 @@ internal sealed class LootServer
         }
         _clock.Advance(0);
         if (_context is not null) _diag ??= new DiagLog(Path.Combine(_context.DataDirectory, "kiln-auto-loot.log"));
-        var game = new KilnGame(KeyLine, _altars) { SightRays = SightRays };
+        var game = new KilnGame(KeyLine, _altars, DiscoveryCount) { SightRays = SightRays };
         _loop = new LootLoop(game, _clock, Data, SendNotice, KeyLine) { CounterLine = text => _diag?.Write(text) };
         _loop.Configure(s);
         _nextCounterLine = _clock.NowMs + CounterLineMs;
@@ -353,6 +353,7 @@ internal sealed class LootServer
             Kiln.Players.Left -= OnLeft;
 #pragma warning restore KILN121
         }
+        StopDiscovery();
         _looting = false;
         _smashFirst = false;
         _hold.Clear();
@@ -393,6 +394,66 @@ internal sealed class LootServer
         foreach (var p in _loop.Players.Keys) SendInfo(p);
     }
 
+    // EntityCount alone misses a removal and creation in the same step, including reuse of the same id.
+    // Arm on first discovery, and release on last leave. "Other" includes loot containers and child entities.
+    // The game reports changes in Post. On an older or unavailable producer fall back to live scans.
+    private EventSubscription? _joins, _deaths;
+    private IDisposable? _categories;
+    private bool? _watchReady;
+    private long _retryWatchMs, _afterDeathMs;
+
+    private int DiscoveryCount()
+    {
+        if (_loop is null || _loop.Players.Count == 0) return -1;
+        if ((_joins is not { Active: true } || _deaths is not { Active: true }) && _clock.NowMs >= _retryWatchMs)
+        {
+            try
+            {
+                _categories ??= Gameplay.WatchEntities(EntityCategories.All);
+                if (_joins is not { Active: true })
+                    _joins = Events.On<EntityJoinLevelEvent>(e => EntityChanged(e.Entity), receiveCanceled: true);
+                if (_deaths is not { Active: true })
+                    _deaths = Events.On<EntityDeathEvent>(e =>
+                    {
+                        EntityChanged(e.Victim);
+                        // A creature can acquire its loot components after death without changing id.
+                        _afterDeathMs = _clock.NowMs + CandidateIndex.ListRefreshMs;
+                    });
+            }
+            catch (Exception e)
+            {
+                _retryWatchMs = _clock.NowMs + 10_000;
+                if (_watchReady != false) KeyLine($"discovery: entity notifications unavailable ({e.Message})");
+            }
+        }
+        var ready = _joins is { Active: true } && _deaths is { Active: true } &&
+                    Gameplay.Status is { EntityHooks: true, EntityCategories: EntityCategories.All };
+        if (ready != _watchReady)
+        {
+            _watchReady = ready;
+            KeyLine(ready ? "discovery: watching entity changes" : "discovery: using live scans");
+        }
+        if (_clock.NowMs < _afterDeathMs) _loop.NotifyWorldChanged();
+        return ready ? World.EntityCount : -1;
+    }
+
+    private void EntityChanged(EntityId entity)
+    {
+        _loop?.NotifyEntityChanged(entity);
+        _smash.InvalidateEntity(entity);
+    }
+
+    private void StopDiscovery()
+    {
+        _joins?.Dispose();
+        _deaths?.Dispose();
+        _categories?.Dispose();
+        _joins = _deaths = null;
+        _categories = null;
+        _watchReady = null;
+        _retryWatchMs = _afterDeathMs = 0;
+    }
+
     // ---------------------------------------------------------------- players and messages
 
     private void OnJoined(Player p)
@@ -416,6 +477,11 @@ internal sealed class LootServer
         _loop.Leave(p.Entity);
         SyncPickupHolds();
         if (_enabled) _smash.PlayerGone(p.Entity);
+        if (_loop.Players.Count == 0)
+        {
+            StopDiscovery();
+            _smash.DiscardCandidates();
+        }
     }
 
     /// <summary>Only kept here: the tick applies the latest one per player (ApplySettings), so a flood of messages costs
@@ -454,7 +520,15 @@ internal sealed class LootServer
         }
     }
 
-    private void OnClientState(ClientStateMsg m, EntityId player) => _loop?.SetWindowOpen(player, m.WindowOpen);
+    private void OnClientState(ClientStateMsg m, EntityId player) => SetWindow(player, m.WindowOpen);
+
+    private void SetWindow(EntityId player, bool open)
+    {
+        if (_loop is null) return;
+        var count = _loop.Players.Count;
+        _loop.SetWindowOpen(player, open);
+        if (count != _loop.Players.Count) SyncPickupHolds();   // the window message can precede Joined
+    }
 
     private static bool IsHostPlayer(EntityId player) => Kiln.Client.IsHosting && Kiln.Client.HasLocalPlayer && Kiln.Client.LocalPlayer == player;
 
@@ -526,7 +600,12 @@ internal sealed class LootServer
             var smashFirst = _smashFirst;
             _smashFirst = false;
             if (smashFirst) SmashStep(0);
-            if (_looting) _loop.Step(smashFirst ? _smash.StepMicros : 0);
+            if (_looting)
+            {
+                var players = _loop.Players.Count;
+                _loop.Step(smashFirst ? _smash.StepMicros : 0);
+                if (players != _loop.Players.Count) SyncPickupHolds();   // first seen by the scan
+            }
             TickSalvage(tick.Step);
             if (!smashFirst)
             {

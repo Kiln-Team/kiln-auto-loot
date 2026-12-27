@@ -165,6 +165,17 @@ public sealed class PickupDemandTests : IDisposable
         Assert.True(Canceled(_rig.Player));
     });
 
+    [Fact]
+    public void A_missing_native_entity_watch_uses_live_scans_and_leaves_no_listener() => _kiln.Run(() =>
+    {
+        var count = Handler<Func<int>>("DiscoveryCount");
+        Assert.Equal(-1, count());
+        Assert.Equal(-1, count());
+        _server.Stop();
+        Assert.False(Events.HasSubscribers<EntityJoinLevelEvent>());
+        Assert.False(Events.HasSubscribers<EntityDeathEvent>());
+    });
+
     public void Dispose()
     {
         try { _kiln.Run(_server.Stop); }

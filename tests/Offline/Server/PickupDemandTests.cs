@@ -143,10 +143,12 @@ public sealed class PickupDemandTests : IDisposable
     }
 
     [Fact]
-    public void The_first_event_after_a_pending_hook_becomes_available_uses_the_current_rule() => _kiln.Run(() =>
+    public void The_first_event_when_an_installed_hook_recovers_uses_the_current_rule() => _kiln.Run(() =>
     {
-        _kiln.Capabilities.Override("events.pickup", false);
         _server.SetLocalPersonal(_rig.Player, Cut());
+        _kiln.Capabilities.Override("events.pickup", false);
+        Sync();
+        Assert.False(Canceled(_rig.Player));
         Assert.True(Events.HasSubscribers<ItemPickingUpEvent>());
         _kiln.Capabilities.Override("events.pickup", true);
         Assert.True(Canceled(_rig.Player));

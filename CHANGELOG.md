@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.39
+- **Much less work for the server.** Auto Loot used to look up the place of every single thing in the world ten times a
+  second. Now it looks that often only at what is near a player or can move. What stands still far from everybody is
+  looked at in turns, every few seconds, and at once when a player gets closer or something new appears. On a server of
+  ours with three players standing still, the mod's own part of a server step went from about 1.7 to 0.3 milliseconds (a
+  step has 16.7), and it uses up about a third of the memory it did before. With players on the move the saving should
+  be smaller.
+- **Auto Loot only listens for things you walk over when it needs to:** while a player has a salvage rule, or has "Cut
+  down trees" leave skipped things on the ground. Before, the server did extra work for that all the time.
+- What is picked up, how far away and by which rules should be the same as in 0.2.38. If something stays on the ground
+  that 0.2.38 took, please tell us what it was and whether you were standing or moving.
+- The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
+
 ## 0.2.38
 - **Plants and other single-harvest nodes should no longer give their yield twice when you press E at the same time.**
   When Auto Loot harvests a plant, ripe crop, fog-nest crystal, creature drop pile, bait swarm or dual-component pickup

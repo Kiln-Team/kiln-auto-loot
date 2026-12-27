@@ -11,5 +11,5 @@ public sealed class VersionTests
         Assert.Equal(typeof(AutoLootMod).Assembly.GetName().Version!.ToString(3), AutoLootMod.Version);
 
     [Fact]
-    public void This_release_is_0_2_38() => Assert.Equal("0.2.38", AutoLootMod.Version);
+    public void This_release_is_0_2_39() => Assert.Equal("0.2.39", AutoLootMod.Version);
 }

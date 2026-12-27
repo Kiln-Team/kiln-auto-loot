@@ -571,9 +571,10 @@ internal sealed class LootLoop
     /// <summary>Every server step: goes on with the scan in progress, within <see cref="StepBudgetMicros"/>; starts the
     /// next scan when 100 ms passed since the last one started and it is done. A step slower than
     /// <see cref="SlowStepMicros"/> leaves one "slow scan" key line (at most one per <see cref="SlowLineGapMs"/>).</summary>
-    public void Step()
+    public void Step(long usedMicros = 0)
     {
         LastStepMicros = 0;
+        if (usedMicros >= StepBudgetMicros) return;
         var now = _clock.NowMs;
         if (!_scanOpen)
         {
@@ -583,7 +584,7 @@ internal sealed class LootLoop
         var started = _micros();
         _step = default;
         if (!_scanOpen) Begin();
-        Continue(started, StepBudgetMicros);
+        Continue(started, StepBudgetMicros - usedMicros);
         var spent = _micros() - started;
         LastStepMicros = spent;
         if (spent > SlowStepMicros) SlowLine(spent, now);
@@ -912,8 +913,10 @@ internal sealed class LootLoop
         var targetsStart = _micros();
         var inspected = _step.InspectMicros;
         _calls.On = true;   // each game call of the targets is timed: a slow one is named in the "slow scan" line
-        while (!_prepActive && _workAt < _work.Count && _micros() - stepStart < budget)
+        // As in preparation, guarantee one turn on a fresh step even if Players() alone exhausted it.
+        while (!_prepActive && _workAt < _work.Count && (turns == 0 || _micros() - stepStart < budget))
         {
+            turns++;
             var (p, _, e, spot, fallenReady) = _work[_workAt++];
             var sightRetries = _workSightRetries;
             _workSightRetries = 0;

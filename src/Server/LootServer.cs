@@ -354,6 +354,7 @@ internal sealed class LootServer
 #pragma warning restore KILN121
         }
         _looting = false;
+        _smashFirst = false;
         _hold.Clear();
         DisposePickupSubscription();
         StopPulls();
@@ -520,10 +521,18 @@ internal sealed class LootServer
             using var _ = _altars.PinStep();
             SyncPickupHolds();   // setting/filter changes must release refusals even if looting or smashing faults
             if (_looting) PullStep();   // before the step: a pickup tagged in the last one is released in the next
-            if (_looting) _loop.Step();
-            var step = tick.Step;
-            TickSalvage(step);
-            SmashStep();
+            // A long scan can use every tick. Give Smash first choice on the following tick, then
+            // return priority to loot. Both paths charge the other for the time already used.
+            var smashFirst = _smashFirst;
+            _smashFirst = false;
+            if (smashFirst) SmashStep(0);
+            if (_looting) _loop.Step(smashFirst ? _smash.StepMicros : 0);
+            TickSalvage(tick.Step);
+            if (!smashFirst)
+            {
+                if (_loop.LastStepMicros >= LootLoop.StepBudgetMicros / 2) _smashFirst = true;
+                else SmashStep(_loop.LastStepMicros);
+            }
             CounterLine();
         }
         catch (Exception e)
@@ -846,33 +855,29 @@ internal sealed class LootServer
                          $"removed {(removed.Count == 0 ? "nothing" : string.Join(" ", removed.Select(kv => $"m{kv.Key}={kv.Value / 255.0:0.0}")))}; " +
                          $"gave {(given.Count == 0 ? "nothing" : string.Join(" ", given.Select(g => $"{g.Count}x{g.Item}")))}"));
 
+    private bool _smashFirst;
+
     // SmashStep's players in this step, in turn order (kept to spare a list a step)
     private readonly List<(EntityId Entity, PlayerLoot State)> _smashOrder = [];
 
     /// <summary>A new Smash pass once per second per player (the smash rhythm); a pass that did not finish in its server
-    /// step goes on in the next ones (Smash.Resume) until the next pass is due. All players' smashing shares one step's
+    /// step goes on in the next ones (Smash.Resume) until it finishes. All players' smashing shares one step's
     /// time and rays (Smash.BeginStep), and the players take turns going first.</summary>
-    private void SmashStep()
+    private void SmashStep(long usedMicros)
     {
         if (_loop is null || _config is null) return;
         var now = _clock.NowMs;
         var limits = _config.Value.Limits;
-        var lootBusy = _loop.LastStepMicros >= LootLoop.StepBudgetMicros / 2;
-        var lootFull = _loop.LastStepMicros >= LootLoop.StepBudgetMicros;
         _smashOrder.Clear();
         foreach (var (entity, state) in _loop.Players) _smashOrder.Add((entity, state));
-        var first = _smash.BeginStep(_smashOrder.Count, _loop.LastStepMicros);
+        var first = _smash.BeginStep(_smashOrder.Count, usedMicros);
         for (var i = 0; i < _smashOrder.Count; i++)
         {
             var (entity, state) = _smashOrder[(first + i) % _smashOrder.Count];
             var pending = _smash.Pending(entity);
-            var due = now >= state.NextSmashMs;
-            if (!due && !pending) continue;
-            // Do not pile Smash discovery/resume onto a tick where LootLoop already used its step budget; wait 1 tick.
-            if (lootFull) continue;
-            if (!pending && lootBusy && now - state.NextSmashMs < 100) continue;
+            if (!pending && now < state.NextSmashMs) continue;
             if (!_loop.Acts(entity)) continue;   // nothing before their own settings
-            if (due) state.NextSmashMs = now + 1000;
+            if (!pending) state.NextSmashMs = now + 1000;
             if (Kiln.Players.Find(entity) is not { State: PlayerState.InGame, IsDead: false, Position: { } at })
             {
                 _smash.PlayerLeft(entity);   // dead or not in the game: no unfinished pass carries on
@@ -895,7 +900,7 @@ internal sealed class LootServer
             }
             var started = LootLoop.StopwatchMicros();
             var cutSkipped = _hold.Covers(entity);   // a tree with a skipped item comes down only while its drops are held
-            if (due) _smash.Run(entity, at, state.Settings, limits, state.Filter, cutSkipped);
+            if (!pending) _smash.Run(entity, at, state.Settings, limits, state.Filter, cutSkipped);
             else _smash.Resume(entity, at, state.Settings, limits, state.Filter, cutSkipped);
             var spent = LootLoop.StopwatchMicros() - started;
             if (spent > LootLoop.SlowStepMicros && _loop.SlowLineDue(now))

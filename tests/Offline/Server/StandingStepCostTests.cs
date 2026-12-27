@@ -3,6 +3,8 @@
 // verifies that idle/standing players do not walk every component list and re-read every far entity's position
 // 10 times a second, while still looting fresh drops, corpses, fast travel, moving targets and smash props promptly.
 using Kiln;
+using Kiln.TestKit;
+using System.Reflection;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Server;
 using Xunit;
@@ -236,5 +238,88 @@ public sealed class StandingStepCostTests(ITestOutputHelper output)
 
         Assert.True(spent <= 1_100, $"expected Smash to use only the remaining ~1000 us (spent {spent} us)");
         Assert.True(smash.Pending(new EntityId(1)));
+    }
+
+    [Fact]
+    public void A_full_budget_leaves_discovery_pending_without_running_another_Find()
+    {
+        var world = new StandingSmashWorld();
+        var barrel = world.Add(TSmash, 2);
+        var player = new EntityId(1);
+        var smash = new global::KilnAutoLoot.Server.Smash(null!, world, () => 1000, SmashTableFixture, () => world.Micros);
+        smash.BeginStep(1, LootLoop.StepBudgetMicros);
+        smash.Run(player, default, new PersonalSettings { Smash = true }, new ServerLimits());
+        Assert.True(smash.Pending(player));
+        Assert.Equal(0, world.CandidateCalls);
+        smash.BeginStep(1);
+        smash.Resume(player, default, new PersonalSettings { Smash = true }, new ServerLimits());
+        Assert.Contains(barrel, world.Hits);
+    }
+
+    [Fact]
+    public void Long_discovery_can_finish_after_the_next_pass_is_due()
+    {
+        var world = new StandingSmashWorld { FindCostMicros = 2000 };
+        var barrel = world.Add(TSmash, 2);
+        var player = new EntityId(1);
+        long now = 1000;
+        var smash = new global::KilnAutoLoot.Server.Smash(null!, world, () => now, SmashTableFixture, () => world.Micros);
+        smash.BeginStep(1);
+        smash.Run(player, default, new PersonalSettings { Smash = true }, new ServerLimits());
+        Assert.True(smash.Pending(player));
+        now += 1001;
+        smash.BeginStep(1);
+        smash.Resume(player, default, new PersonalSettings { Smash = true }, new ServerLimits());
+        Assert.Contains(barrel, world.Hits);
+    }
+
+    [Fact]
+    public void Server_gives_smash_a_turn_while_loot_keeps_spending_the_whole_budget()
+    {
+        using var kiln = new KilnHarness();
+        var player = kiln.Players.Join("Guest", position: new WorldPosition(0, 0, 0));
+        kiln.Step(2);
+        var rig = new LoopRig(s => s.Smash = true);
+        Assert.Equal(rig.Player, player.Entity);
+        for (var i = 0; i < 100; i++) rig.Game.Add(LoopRig.Unknown, 2000 + i, Lists[0]);
+        rig.Game.FindCostMicros = rig.Game.PositionCostMicros = LootLoop.StepBudgetMicros;
+        var world = new StandingSmashWorld { FindCostMicros = 2000, PositionCostMicros = 0 };
+        var barrel = world.Add(TSmash, 2);
+        var smash = new global::KilnAutoLoot.Server.Smash(rig.Data, world, () => rig.Clock.NowMs, SmashTableFixture, () => world.Micros);
+        var server = new LootServer(rig.Data);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        void Set(string name, object value) => typeof(LootServer).GetField(name, flags)!.SetValue(server, value);
+        Set("_config", Activator.CreateInstance(typeof(ModConfig<ServerSettings>), flags,
+            binder: null, args: [null, "budget", ConfigKind.Server], culture: null)!);
+        Set("_smash", smash);
+        Set("_loop", rig.Loop);
+        Set("_running", true);
+        Set("_enabled", true);
+        Set("_looting", true);
+        var tick = typeof(LootServer).GetMethod("OnTick", flags)!.CreateDelegate<TickHandler>(server);
+        var clock = (TickClock)typeof(LootServer).GetField("_clock", flags)!.GetValue(server)!;
+        kiln.Run(() =>
+        {
+            for (var i = 0; i < 10; i++)
+            {
+                clock.Advance(16);
+                rig.Clock.NowMs += 16;
+                var before = rig.Game.Micros + world.Micros;
+                tick(default);
+                Assert.True(rig.Game.Micros + world.Micros - before <= LootLoop.StepBudgetMicros);
+            }
+        });
+        Assert.True(rig.Game.PositionReads > 0);
+        Assert.Contains(barrel, world.Hits);
+    }
+
+    [Fact]
+    public void Slow_player_snapshot_cannot_pin_the_first_ready_target_forever()
+    {
+        var rig = new LoopRig(s => s.OpenDelay = 0);
+        var twig = rig.Game.Add(LoopRig.Twig, 2, [], pickupItem: 1);
+        rig.Game.PlayerCostMicros = LootLoop.StepBudgetMicros;
+        for (var i = 0; i < 100 && rig.Game.Loots.Count == 0; i++) rig.StepAfter();
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
     }
 }

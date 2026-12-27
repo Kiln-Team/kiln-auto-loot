@@ -11,7 +11,7 @@
 //     server step all players' passes together spend at most RunBudgetMicros and cast at most MaxRaysPerStep rays in at
 //     most MaxRayMicrosPerStep (a quarter of the game's shared ray budget, Kiln.Queries: 64 rays and 500 us a step for
 //     every mod and every creature's sight), and a pass stops for the step when either is spent or the game refuses a
-//     ray (BudgetExceeded); then it goes on from there in the next step, until the next pass starts a second later.
+//     ray (BudgetExceeded); then it goes on from there in the next step, even if discovery takes over a second.
 //     LootServer.SmashStep lets the players take turns going first (BeginStep). Before 0.2.12 the rest waited for the
 //     next second's pass, which began again at the nearest target: with more props out of sight near the player than
 //     one step's rays cover (a cellar or the next room of a ruin, inside 15 m), every pass spent its rays on the same
@@ -90,7 +90,8 @@ internal sealed class Smash
         public readonly List<EntityId> InReach = [];
         public readonly List<(double Dist, EntityId Id)> HitsBuf = [];
         public readonly List<(double Dist, SmashTarget Target, SmashKind Kind)> Wanted = [];
-        public long StartedMs;
+        public int WaitingAt;
+        public long WaitUntilMs;
         public bool Active;
         public bool HasCandidates;
         public bool Scanning;
@@ -99,7 +100,7 @@ internal sealed class Smash
         public int Hits;
         public bool Done => !Active || Hits >= SmashRules.MaxTargetsPerStep || (!Scanning && Next >= InReach.Count);
 
-        public void Reset(long startedMs)
+        public void Reset()
         {
             Active = true;
             HasCandidates = false;
@@ -108,7 +109,7 @@ internal sealed class Smash
             InReach.Clear();
             HitsBuf.Clear();
             Wanted.Clear();
-            StartedMs = startedMs;
+            WaitingAt = -1;
             ScanAt = 0;
             Next = 0;
             Hits = 0;
@@ -133,6 +134,7 @@ internal sealed class Smash
     private readonly Dictionary<uint, Queue<long>> _recentHits = new();
     // this server step (BeginStep): smashing's time, rays and ray time, every player's pass together; whose turn it is
     private long _stepMicros, _stepRayMicros;
+    internal long StepMicros => _stepMicros;
     private int _stepRays, _turn;
 
     internal RunWork LastRun { get; private set; }
@@ -320,7 +322,7 @@ internal sealed class Smash
         }
         PruneTries(now);
         if (!_passes.TryGetValue(player.Value, out var pass)) _passes[player.Value] = pass = new Pass();
-        pass.Reset(now);
+        pass.Reset();
         Slice(player, position, pass, s, sw, table, now, filter, cutSkipped);
         if (pass.Done) pass.Deactivate();
     }
@@ -418,14 +420,14 @@ internal sealed class Smash
 
     /// <summary>The next server step of the player's unfinished pass, tick thread; the switches, the limits and the save
     /// zone are checked again, the radius and the height window from <paramref name="position"/> (where the player is
-    /// now), and a pass a second old gives way to the next one.</summary>
+    /// now). Keep the cursor even on a slow server so the end of the list gets a turn.</summary>
     public void Resume(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null,
         bool cutSkipped = false)
     {
         if (!_passes.TryGetValue(player.Value, out var pass) || !pass.Active) return;
         var now = _nowMs();
         var sw = SmashSwitches.Of(s, limits);
-        if (sw.Off || now - pass.StartedMs >= 1000 || Table.Count == 0 || _world.InSaveZone(player))
+        if (sw.Off || Table.Count == 0 || _world.InSaveZone(player))
         {
             pass.Deactivate();
             LastRun = default;
@@ -449,6 +451,11 @@ internal sealed class Smash
     private void Slice(EntityId player, WorldPosition position, Pass pass, PersonalSettings s, SmashSwitches sw, SmashTable table, long now,
         ItemFilter? filter, bool cutSkipped)
     {
+        if (_stepMicros >= RunBudgetMicros)
+        {
+            LastRun = new RunWork(0, 0, 0, 0, 0, true);
+            return;
+        }
         var started = _micros();
         var budgetUsed = _stepMicros > 0;
         if (pass.Scanning)
@@ -551,7 +558,8 @@ internal sealed class Smash
                 else if (++cheap >= CheapTurn)
                 {
                     cheap = 0;
-                    if ((scanned > 0 || budgetUsed) && _stepMicros + (_micros() - started) >= RunBudgetMicros)
+                    budgetUsed = true;
+                    if (_stepMicros + (_micros() - started) >= RunBudgetMicros)
                     {
                         LastRun = new RunWork(0, 0, 0, 0, 0, true);
                         _stepMicros += _micros() - started;
@@ -655,7 +663,15 @@ internal sealed class Smash
                 var seen = Look(player, target, position, now);
                 if (seen == Sight.Later)
                 {
-                    stopped = true;   // this step's rays are spent (ours or the game's): ask this one again in the next step
+                    // A permanently unavailable ray must not pin the pass. Give it the original one-second
+                    // retry window, then leave this prop for the next pass without authorizing a blind hit.
+                    if (pass.WaitingAt != pass.Next)
+                    {
+                        pass.WaitingAt = pass.Next;
+                        pass.WaitUntilMs = now + 1000;
+                    }
+                    else if (now >= pass.WaitUntilMs) continue;
+                    stopped = true;
                     break;
                 }
                 if (seen == Sight.Hidden)

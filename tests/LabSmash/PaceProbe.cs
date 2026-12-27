@@ -244,7 +244,7 @@ public sealed class Pace
     [KilnTest(TimeoutSeconds = 600, Order = 12)]
     public async Task Pace_built_room(TestContext t)
     {
-        Assert.True(Build.Available, $"kiln.build: {Build.Status.Detail}");
+        Assert.True(Build.Available, $"kiln.build: {Build.Status?.Detail}");
         var (anchor, _) = FindAnchor();
         Assert.True(anchor is not null, "an anchor");
         var table = Table();
@@ -320,7 +320,7 @@ public sealed class Pace
     [KilnTest(TimeoutSeconds = 600, Order = 13)]
     public async Task Pace_cellar_below(TestContext t)
     {
-        Assert.True(Build.Available, $"kiln.build: {Build.Status.Detail}");
+        Assert.True(Build.Available, $"kiln.build: {Build.Status?.Detail}");
         var (anchor, _) = FindAnchor();
         Assert.True(anchor is not null, "an anchor");
         var table = Table();

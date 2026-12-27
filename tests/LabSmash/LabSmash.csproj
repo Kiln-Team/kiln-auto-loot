@@ -11,7 +11,7 @@
     <AssemblyName>KilnAutoLootLabSmash</AssemblyName>
     <RootNamespace>KilnAutoLoot.LabSmash</RootNamespace>
     <KilnSide>server</KilnSide>
-    <KilnServices>Players;World;Spawn;Gameplay;Combat;Abilities;Content;Assets;Queries;Items;Build;Testing</KilnServices>
+    <KilnServices>Players;World;Spawn;Gameplay;Combat;Abilities;Content;Assets;Queries;Items;Network;Build;Testing</KilnServices>
     <KilnGameIds>None</KilnGameIds>
     <Nullable>enable</Nullable>
     <KilnIncludeModFolders>false</KilnIncludeModFolders>

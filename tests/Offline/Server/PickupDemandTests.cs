@@ -154,6 +154,17 @@ public sealed class PickupDemandTests : IDisposable
         Assert.True(Canceled(_rig.Player));
     });
 
+    [Fact]
+    public void An_unavailable_producer_can_subscribe_on_the_first_Pre_that_allows_it() => _kiln.Run(() =>
+    {
+        _kiln.Capabilities.Override("events.pickup", false);
+        _server.SetLocalPersonal(_rig.Player, Cut());
+        Assert.False(Events.HasSubscribers<ItemPickingUpEvent>());
+        _kiln.Capabilities.Override("events.pickup", true);
+        Sync();
+        Assert.True(Canceled(_rig.Player));
+    });
+
     public void Dispose()
     {
         try { _kiln.Run(_server.Stop); }

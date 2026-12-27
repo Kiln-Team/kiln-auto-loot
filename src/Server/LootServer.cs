@@ -557,6 +557,7 @@ internal sealed class LootServer
     /// effect and their filter leaves the item (0.2.29), as a walk-over pickup is. Pre, tick thread.</summary>
     private void OnLoot(LootEvent e)
     {
+        if (_holdWorksSaid == false && Capabilities.Is(PickupCapability)) SyncPickupHolds();
         if (_hold.Any && !e.Canceled && PickupHold.GameCollects(e.Injected, e.ByPlayer, e.OfferId, e.BypassInteraction) &&
             HoldsCollected(_loop, _hold, e.Guest, e.Host, e.HostPosition))
         {
@@ -723,7 +724,8 @@ internal sealed class LootServer
             DisposePickupSubscription();
             return;
         }
-        if (_pickupSubscription is not { Active: true } && _clock.NowMs >= _retryPickupMs)
+        if (_pickupSubscription is not { Active: true } && _clock.NowMs >= _retryPickupMs &&
+            (_pickupError is null || Capabilities.Is(PickupCapability)))
         {
             try
             {
@@ -734,7 +736,9 @@ internal sealed class LootServer
             catch (Exception e)
             {
                 _pickupError = e.Message;
-                _retryPickupMs = _clock.NowMs + 1000;
+                // A disabled capability rejects Events.On. Retry as soon as it comes back. Rate-limit
+                // unexpected failures while the capability itself is on.
+                _retryPickupMs = Capabilities.Is(PickupCapability) ? _clock.NowMs + 1000 : 0;
             }
         }
         var works = _pickupSubscription is { Active: true } && Capabilities.Is(PickupCapability);

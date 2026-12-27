@@ -82,6 +82,19 @@ public sealed class DiscoveryReviewTests
     }
 
     [Fact]
+    public void Runtime_bags_without_movement_components_are_live_in_both_real_adapters()
+    {
+        using var kiln = new Kiln.TestKit.KilnHarness();
+        kiln.Step(2);
+        kiln.Run(() =>
+        {
+            var id = new EntityId(345);
+            Assert.True(new KilnGame(_ => { }).MayMove(id));
+            Assert.True(new KilnSmashWorld().MayMove(id));
+        });
+    }
+
+    [Fact]
     public void Two_players_cross_the_margin_and_one_wakes_up_in_a_distant_cell()
     {
         var rig = Far();

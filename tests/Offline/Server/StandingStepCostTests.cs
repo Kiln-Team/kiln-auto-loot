@@ -132,7 +132,10 @@ public sealed class StandingStepCostTests(ITestOutputHelper output)
             return AllIds;
         }
 
-        public int EntityCount() => Entities.Count;
+        public bool CountAvailable = true;
+        public bool Mobile;
+        public int EntityCount() => CountAvailable ? Entities.Count : -1;
+        public bool MayMove(EntityId entity) => Mobile;
 
         public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) => [];
         public SmashTarget? Inspect(EntityId entity) => Entities.TryGetValue(entity, out var t) ? t : null;
@@ -321,5 +324,46 @@ public sealed class StandingStepCostTests(ITestOutputHelper output)
         rig.Game.PlayerCostMicros = LootLoop.StepBudgetMicros;
         for (var i = 0; i < 100 && rig.Game.Loots.Count == 0; i++) rig.StepAfter();
         Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Smash_checks_mobile_targets_or_an_unwatched_world_on_the_next_pass(bool mobile)
+    {
+        var world = new StandingSmashWorld { CountAvailable = mobile, Mobile = mobile };
+        var barrel = world.Add(TSmash, 3000);
+        long now = 1000;
+        var smash = new global::KilnAutoLoot.Server.Smash(null!, world, () => now, SmashTableFixture, () => world.Micros);
+        var player = new EntityId(1);
+        smash.BeginStep(1);
+        smash.Run(player, default, new PersonalSettings { Smash = true }, new ServerLimits());
+        Assert.Empty(world.Hits);
+        world.Entities[barrel] = world.Entities[barrel] with { Position = new WorldPosition(1, 0, 0) };
+        now += 1000;
+        smash.BeginStep(1);
+        smash.Run(player, default, new PersonalSettings { Smash = true }, new ServerLimits());
+        Assert.Contains(barrel, world.Hits);
+    }
+
+    [Fact]
+    public void A_reported_replacement_discards_smash_retries_and_its_shared_snapshot_immediately()
+    {
+        var world = new StandingSmashWorld();
+        var id = world.Add(TSmash, 1);
+        long now = 1000;
+        var smash = new global::KilnAutoLoot.Server.Smash(null!, world, () => now, SmashTableFixture, () => world.Micros);
+        var player = new EntityId(1);
+        var settings = new PersonalSettings { Smash = true };
+        var limits = new ServerLimits();
+        smash.BeginStep(1);
+        smash.Run(player, default, settings, limits);
+        Assert.Single(world.Hits);
+        now += 100;
+        smash.InvalidateEntity(id);
+        smash.BeginStep(1);
+        smash.Run(new EntityId(2), default, settings, limits);
+        Assert.Equal(2, world.CandidateCalls);
+        Assert.Equal([id, id], world.Hits);
     }
 }

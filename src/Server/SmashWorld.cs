@@ -13,8 +13,9 @@ internal interface ISmashWorld
 {
     /// <summary>Every entity with a component all smash targets have (Destructible): one map pass, shared by all players.</summary>
     IReadOnlyList<EntityId> Candidates();
-    /// <summary>Total entities in the server world (World.EntityCount: one memory read), or -1 when unknown.</summary>
+    /// <summary>Entity count while creation notifications are active, or -1 to scan positions live.</summary>
     int EntityCount() => -1;
+    bool MayMove(EntityId entity) => false;
     IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius);
     SmashTarget? Inspect(EntityId entity);
     /// <summary>SpawnTime: distinguishes game-spawned entities (whose Kiln serial is zero) under reused ids.</summary>
@@ -48,7 +49,7 @@ internal interface ISmashWorld
     PropOrigin Origin(EntityId entity) => PropOrigin.Unknown;
 }
 
-internal sealed class KilnSmashWorld(AltarZones? altars = null) : ISmashWorld
+internal sealed class KilnSmashWorld(AltarZones? altars = null, Func<int>? discoveryCount = null) : ISmashWorld
 {
     private readonly AltarZones _altars = altars ?? new AltarZones();
     /// <summary>The run-time component smash targets carry. The template's keen::ecs::Destructible would be the natural test, but
@@ -77,7 +78,10 @@ internal sealed class KilnSmashWorld(AltarZones? altars = null) : ISmashWorld
         return _all;
     }
 
-    public int EntityCount() => World.EntityCount;
+    public int EntityCount() => discoveryCount?.Invoke() ?? -1;
+
+    public bool MayMove(EntityId entity) =>
+        CandidateMotion.CreatedInPlay(entity) || CandidateMotion.Mobile(entity, World.Has);
 
     public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) =>
         Nearby.Within(candidates, at, radius);

@@ -94,6 +94,7 @@ internal sealed class Smash
         public long WaitUntilMs;
         public bool Active;
         public bool HasCandidates;
+        public bool LivePositions;
         public bool Scanning;
         public int ScanAt;
         public int Next;
@@ -186,6 +187,7 @@ internal sealed class Smash
         public WorldPosition Pos;
         public bool HasPos;
         public bool WasFar;
+        public bool Mobile;
         public long NextReadMs;
         public long LastSeenGen;
     }
@@ -257,8 +259,19 @@ internal sealed class Smash
             : "kiln-auto-loot: smash: who placed a prop cannot be read here (no kiln.build): 'Also buildable furniture' decides, as before 0.2.17");
     }
 
-    /// <summary>At ServerStoppingEvent: drop every per-world state.</summary>
-    public void Stop()
+    public void InvalidateEntity(EntityId entity)
+    {
+        // A creation can put an entirely new id in range before the normal 250 ms hit refresh.
+        _candidatesAt = null;
+        var id = entity.Value;
+        _posCache.Remove(id);
+        var known = _known.Remove(id);
+        var tried = _tries.Remove(id);
+        if (!known && !tried) return;
+        foreach (var player in _passes.Keys) _sight.Remove((player, id));
+    }
+
+    public void DiscardCandidates()
     {
         _candidates = [];
         _candidatesAt = null;
@@ -268,12 +281,18 @@ internal sealed class Smash
         _lastCandidatePlayerPos.Clear();
         _posCache.Clear();
         _posPruneBuf.Clear();
-        _passes.Clear();
-        _recentHits.Clear();
-        BeginStep(0);
         _tries.Clear();
         _known.Clear();
         _sight.Clear();
+    }
+
+    /// <summary>At ServerStoppingEvent: drop every per-world state.</summary>
+    public void Stop()
+    {
+        DiscardCandidates();
+        _passes.Clear();
+        _recentHits.Clear();
+        BeginStep(0);
         _inSaveZone.Clear();
         _noted.Clear();
         _treesNoted.Clear();
@@ -463,13 +482,14 @@ internal sealed class Smash
             if (!pass.HasCandidates)
             {
                 var entityCount = _world.EntityCount();
+                pass.LivePositions = entityCount < 0;
                 var age = _candidatesAt is { } cat ? now - cat : long.MaxValue;
                 var moved = !_lastCandidatePlayerPos.TryGetValue(player.Value, out var lastPos) ||
                             DistSq(lastPos, position) >= CandidateMoveMetres * CandidateMoveMetres;
                 var needRefresh = _candidatesAt is null ||
                                   age >= IdleCandidateCacheMs ||
                                   (age >= CandidateCacheMs &&
-                                   (_candidatesDirty || entityCount < 0 || entityCount != _candidatesEntityCount || moved));
+                                   (_candidatesDirty || pass.LivePositions || entityCount != _candidatesEntityCount || moved));
                 if (needRefresh)
                 {
                     _candidates = _world.Candidates();
@@ -510,9 +530,8 @@ internal sealed class Smash
                 var e = candidates[pass.ScanAt++];
                 ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(_posCache, e.Value, out var exists);
                 entry.LastSeenGen = _candidatesGen;
-                var needRead = !exists || (!entry.HasPos
-                    ? now >= entry.NextReadMs
-                    : (DistSq(entry.Pos, position) <= nearRadiusSq || now >= entry.NextReadMs));
+                var needRead = pass.LivePositions || !exists || !entry.HasPos || entry.Mobile ||
+                    DistSq(entry.Pos, position) <= nearRadiusSq || now >= entry.NextReadMs;
                 if (needRead)
                 {
                     if ((scanned > 0 || budgetUsed) && _stepMicros + (_micros() - started) >= RunBudgetMicros)
@@ -529,13 +548,13 @@ internal sealed class Smash
                     {
                         entry.HasPos = false;
                         entry.WasFar = false;
-                        entry.NextReadMs = now + 2_000;
                         continue;
                     }
+                    if (entry.HasPos && entry.Pos != p) entry.Mobile = true;
                     entry.Pos = p;
                     entry.HasPos = true;
                     var d2 = DistSq(p, position);
-                    if (d2 <= nearRadiusSq)
+                    if (d2 <= nearRadiusSq || entry.Mobile || pass.LivePositions)
                     {
                         entry.WasFar = false;
                         entry.NextReadMs = now;
@@ -547,6 +566,7 @@ internal sealed class Smash
                     }
                     else
                     {
+                        entry.Mobile = _world.MayMove(e);
                         var excess = Math.Sqrt(d2) - radius;
                         var interval = Math.Clamp((long)(excess * 50.0), FarMinRecheckMs, FarMaxRecheckMs);
                         entry.NextReadMs = wasFar

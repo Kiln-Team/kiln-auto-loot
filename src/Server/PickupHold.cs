@@ -56,7 +56,7 @@ internal sealed class PickupHold(Action<EntityId> reevaluate, Func<WorldPosition
     /// cutSkipped, so a tree with a skipped item comes down only while its drops are held).</summary>
     public bool Covers(EntityId player) => _on.ContainsKey(player);
 
-    /// <summary>Once per step per player (LootServer.SyncPickupHolds): whether the choice is in effect for them now
+    /// <summary>At a rule change and in Pre (LootServer.SyncPickupHolds): whether the choice is in effect for a player
     /// (SmashRules.CutsSkippedTrees, once their own settings or the world's defaults apply). Going off, or a new filter
     /// while on, asks again about everything held for them.</summary>
     public void Set(PlayerLoot player, bool on)
@@ -154,7 +154,7 @@ internal sealed class PickupHold(Action<EntityId> reevaluate, Func<WorldPosition
         $"pickup: player {player}: {item} stays on the ground instead of flying to them ({WhyText(why)}; \"Trees with skipped " +
         $"items\" is Cut down, E still takes it); {since} walk-over pickup(s) kept on the ground since the last line";
 
-    /// <summary>kiln.log at a world's first step and whenever it changes: whether walk-over pickups can be kept on the
+    /// <summary>kiln.log while a player needs the subscription: whether walk-over pickups can be kept on the
     /// ground here (<paramref name="why"/>: the reason they cannot).</summary>
     public static string WorksLine(bool works, string? why) => works
         ? "walk-over pickups can be kept on the ground here: \"Trees with skipped items: Cut down\" works (skipped items no " +

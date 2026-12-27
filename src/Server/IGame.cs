@@ -80,6 +80,20 @@ internal readonly record struct MovedGear(EntityId Entity, uint Item, ulong Slot
 /// carried up to there was in someone's hands before the move. Null when unknown: then any sighting counts.</summary>
 internal sealed record GearMove(EntityId Player, EntityId Source, bool WorldLoot, IReadOnlyList<MovedGear> Gear, ulong? Before = null);
 
+internal static class CandidateMotion
+{
+    // The server gives a scene placement bit 31, plus the cell, generation and placement index.
+    // Created-in-play ids come from the server counter (also used by Kiln.Saves, docs/re/entity-lifetime.md).
+    // Keep even an unmarked bag or child entity live when it was created in play.
+    public static bool CreatedInPlay(EntityId id) => (id.Value & 0x8000_0000u) == 0;
+
+    // Actors, rolling drops and objects mounted on another entity can cross the entire margin between
+    // two far checks. A walk-over pickup with an explicit item is live even before it has velocity.
+    public static bool Mobile(EntityId id, Func<EntityId, string, bool> has) =>
+        has(id, "Actor") || has(id, "Velocity") || has(id, "ServerSlotAttachment") ||
+        has(id, "SlotAttachment") || has(id, "MovementCollider") || has(id, "LastTransform");
+}
+
 internal interface IGame
 {
     /// <summary>Players in game, alive, with a position (Players.All).</summary>
@@ -88,8 +102,9 @@ internal interface IGame
     /// <summary>World.Find: every entity with the component. One map pass; the loop calls it once per scan.</summary>
     IReadOnlyList<EntityId> Find(string component);
 
-    /// <summary>Total entities in the server world (World.EntityCount: one memory read), or -1 when unknown.</summary>
+    /// <summary>Entity count while creation notifications are active, or -1 to scan lists and positions live.</summary>
     int EntityCount() => -1;
+    bool MayMove(EntityId entity) => TryPickupItem(entity, out var item) && item != 0;
 
     /// <summary>Nearby.Within: the candidates within <paramref name="radius"/> of a point, nearest first.</summary>
     IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius);

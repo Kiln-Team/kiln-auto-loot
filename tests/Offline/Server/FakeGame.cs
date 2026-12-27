@@ -11,6 +11,7 @@ internal sealed class FakeEntity
 {
     public required EntityId Id { get; init; }
     public WorldPosition Position { get; set; }
+    public bool MissingPosition { get; set; }
     public Guid Template { get; set; }
     public ulong Serial { get; set; } = 1;
     public HashSet<string> Components { get; } = [];
@@ -153,7 +154,11 @@ internal sealed class FakeGame : IGame
         return Entities.Values.Where(e => e.Components.Contains(component)).Select(e => e.Id).ToList();
     }
 
-    public int EntityCount() => Entities.Count;
+    private bool Has(EntityId entity, string component) => Entities[entity].Components.Contains(component);
+    public bool MayMove(EntityId entity) => (TryPickupItem(entity, out var item) && item != 0) || CandidateMotion.Mobile(entity, Has);
+
+    public bool CountAvailable = true;
+    public int EntityCount() => CountAvailable ? Entities.Count : -1;
 
     // as Nearby.Within: one position read per candidate, nearest first
     public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) =>
@@ -165,7 +170,7 @@ internal sealed class FakeGame : IGame
     {
         PositionReads++;
         Micros += PositionCostMicros;
-        return Entities.TryGetValue(entity, out var e) ? e.Position
+        return Entities.TryGetValue(entity, out var e) ? (e.MissingPosition ? null : e.Position)
             : PlayerList.FirstOrDefault(p => p.Entity == entity) is { Entity.IsNone: false } gp ? gp.Position : null;
     }
 

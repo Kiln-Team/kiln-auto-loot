@@ -5,16 +5,15 @@
 // Persistent spatial cache (0.2.39):
 // - Every entity within (player.Reach + NearMarginMetres) of any active player is always read live every 100 ms scan.
 // - Entities newly added to any component list (or explicitly invalidated) are read live at once.
-// - Far entities keep their cached position and are re-read on a distance-proportional, staggered schedule
-//   ([FarMinRecheckMs..FarMaxRecheckMs], faster for EnemyComponent when EnemyPause is on). When a player walks or fast-
+// - Loose drops, actors, attachments, enemies and unresolved positions stay on the live list at any distance.
+// - Far static entities are re-read on a distance-proportional, staggered schedule. When a player walks or fast-
 //   travels >= PartitionMoveMetres, cached lists immediately re-partition so newly nearby entities enter NearIds on that
 //   very scan and are verified live.
 // - While players stand still (moved < PartitionMoveMetres) and a list was not refreshed, StepPrepare checks 100% of
-//   NearIds live and advances a round-robin slice over FarIds (sweeping all FarIds every ~2 s), avoiding 10 Hz full-list
+//   NearIds live and advances a round-robin slice over FarIds (sweeping all FarIds every eight scans), avoiding 10 Hz full-list
 //   dictionary walks over thousands of distant static props.
 // - Component lists reuse their last World.Find snapshot while World.EntityCount is unchanged, no change signal fired,
 //   and no player moved >= ListMoveMetres, with a staggered periodic safety refresh (ListRefreshMs).
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Kiln;
 using KilnAutoLoot.Core;
@@ -41,11 +40,9 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     /// <summary>Player movement that triggers an immediate World.Find refresh of cached component lists.</summary>
     public const double ListMoveMetres = 4.0;
 
-    /// <summary>Distance-scaled far position recheck bounds (normal lists vs EnemyComponent for EnemyPause).</summary>
+    /// <summary>Distance-scaled far position recheck bounds for static entities.</summary>
     public const long FarMinRecheckMs = 1_000, FarMaxRecheckMs = 15_000;
-    public const long EnemyFarMinRecheckMs = 500, EnemyFarMaxRecheckMs = 2_000;
-    public const double FarMsPerMetre = 25.0, EnemyFarMsPerMetre = 25.0;
-    public const long NoPosRecheckMs = 2_000;
+    public const double FarMsPerMetre = 25.0;
     public const long PruneEveryMs = 10_000;
     public const long PruneStaleMs = 15_000;
 
@@ -57,7 +54,7 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         public WorldPosition Pos;
         public bool HasPos;
         public bool WasFar;
-        public bool Invalidated;
+        public bool Mobile;
         public long NextReadMs;
         public long LastReadScan;
         public long LastSeenMs;
@@ -71,8 +68,8 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         public readonly List<EntityId> FarIds = [];
         public HashSet<EntityId> CurrSet = [];
         public HashSet<EntityId> PrevSet = [];
-        public readonly List<WorldPosition> LastPlayerPositions = [];
-        public readonly List<WorldPosition> PartitionPlayerPositions = [];
+        public readonly List<(WorldPosition At, double Reach)> LastPlayerPositions = [];
+        public readonly List<(WorldPosition At, double Reach)> PartitionPlayerPositions = [];
         public int LastEntityCount = -1;
         public long NextFindMs;
         public int StaggerSlot;
@@ -98,7 +95,6 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     private int _entityCount = -1;
     private int _nextStaggerSlot;
     private bool _dirty;
-    private bool _scanDirty;
 
     /// <summary>This step's World.Find calls and position reads, with their individual and total times.</summary>
     public int Finds, Reads, Entities;
@@ -107,29 +103,40 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     /// <summary>Marks cached component lists dirty so the next scan refreshes them via World.Find.</summary>
     public void MarkDirty() => _dirty = true;
 
+    // An in-flight scan can still be using a list. Let it finish and re-find before using it again.
+    public void DiscardPositions()
+    {
+        _positions.Clear();
+        _dirty = true;
+    }
+
     /// <summary>Marks cached component lists dirty and forces an immediate live position read for <paramref name="id"/>.</summary>
     public void InvalidateEntity(EntityId id)
     {
         _dirty = true;
-        if (id.IsNone) return;
-        ref var entry = ref CollectionsMarshal.GetValueRefOrNullRef(_positions, id);
-        if (!Unsafe.IsNullRef(ref entry)) entry.Invalidated = true;
+        _positions.Remove(id);
     }
 
     /// <summary>Starts a scan: updates player reach/near bands and world entity count while preserving the far cache.</summary>
     public void Begin(List<(WorldPosition At, double Reach)> players)
     {
+        if (players.Count == 0)
+        {
+            if (_near.Count != 0) Reset();
+            return;
+        }
         _scanNumber++;
         _nowMs = clock.NowMs;
         _entityCount = game.EntityCount();
-        _scanDirty = _dirty;
-        _dirty = false;
 
         foreach (var found in _near.Values)
         {
+            // A paused player (or disabled component list) must not consume a dirty signal.
+            if (_dirty || !found.Ready) found.NextFindMs = 0;
             found.Near.Clear();
             found.Ready = false;
         }
+        _dirty = false;
         _reach.Clear();
         for (var i = 0; i < players.Count; i++)
         {
@@ -175,7 +182,6 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         _entityCount = -1;
         _nextStaggerSlot = 0;
         _dirty = false;
-        _scanDirty = false;
         Step();
     }
 
@@ -190,7 +196,6 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         found.Near.Clear();
 
         var needFind = !found.HasIds ||
-                       _scanDirty ||
                        _entityCount < 0 ||
                        _entityCount != found.LastEntityCount ||
                        _nowMs >= found.NextFindMs ||
@@ -235,11 +240,9 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
             var id = ids[i];
             found.Ids.Add(id);
             found.CurrSet.Add(id);
-            if (hadIds && !found.PrevSet.Contains(id))
-            {
-                ref var entry = ref CollectionsMarshal.GetValueRefOrNullRef(_positions, id);
-                if (!Unsafe.IsNullRef(ref entry)) entry.Invalidated = true;
-            }
+            if (hadIds && !found.PrevSet.Contains(id) &&
+                _positions.TryGetValue(id, out var old) && old.LastReadScan != _scanNumber)
+                _positions.Remove(id);
         }
         found.LastEntityCount = _entityCount;
         SnapshotPlayers(found.LastPlayerPositions);
@@ -336,33 +339,16 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(_positions, id, out var exists);
         entry.LastSeenMs = _nowMs;
 
+        // An enemy can also occur on a loot list. Promote the shared entry even on a duplicate read.
+        if (_prepIsEnemy) entry.Mobile = true;
         if (exists && entry.LastReadScan == _scanNumber)
         {
-            if (entry.HasPos)
-            {
-                if (InReach(entry.Pos))
-                {
-                    near.Add((id, entry.Pos));
-                    isNearBand = true;
-                }
-                else
-                {
-                    isNearBand = InNearBand(entry.Pos);
-                }
-            }
-            else
-            {
-                isNearBand = false;
-            }
+            if (entry.HasPos && InReach(entry.Pos)) near.Add((id, entry.Pos));
+            isNearBand = entry.Mobile || !entry.HasPos || InNearBand(entry.Pos);
             return false;
         }
 
-        var inNear = exists && entry.HasPos && InNearBand(entry.Pos);
-        var needRead = !exists ||
-                       entry.Invalidated ||
-                       (!entry.HasPos ? _nowMs >= entry.NextReadMs : (inNear || _nowMs >= entry.NextReadMs));
-
-        if (!needRead)
+        if (_entityCount >= 0 && exists && !entry.Mobile && entry.HasPos && _nowMs < entry.NextReadMs && !InNearBand(entry.Pos))
         {
             isNearBand = false;
             return false;
@@ -377,9 +363,9 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         Reads++;
 
         entry.LastReadScan = _scanNumber;
-        entry.Invalidated = false;
         if (at is { } p)
         {
+            if (entry.HasPos && entry.Pos != p) entry.Mobile = true;
             entry.Pos = p;
             entry.HasPos = true;
             var minExcess = MinExcessDistance(p);
@@ -390,7 +376,7 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
                 entry.NextReadMs = _nowMs;
                 isNearBand = true;
             }
-            else if (minExcess <= NearMarginMetres)
+            else if (minExcess <= NearMarginMetres || entry.Mobile || _entityCount < 0)
             {
                 entry.WasFar = false;
                 entry.NextReadMs = _nowMs;
@@ -398,47 +384,46 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
             }
             else
             {
-                var interval = FarRecheckIntervalMs(minExcess, _prepIsEnemy);
+                // Only classify an entity when it first enters the far cache. Recheck on its staggered
+                // refresh too, in case a previously stationary object has been attached to a moving one.
+                entry.Mobile = game.MayMove(id);
+                var interval = Math.Clamp((long)(minExcess * FarMsPerMetre), FarMinRecheckMs, FarMaxRecheckMs);
                 entry.NextReadMs = wasFar
                     ? _nowMs + interval
                     : _nowMs + 1 + (long)(((ulong)id.Value * 2654435761u) % (ulong)interval);
-                entry.WasFar = true;
-                isNearBand = false;
+                entry.WasFar = !entry.Mobile;
+                isNearBand = entry.Mobile;
             }
         }
         else
         {
             entry.HasPos = false;
             entry.WasFar = false;
-            entry.NextReadMs = _nowMs + NoPosRecheckMs;
-            isNearBand = false;
+            isNearBand = true;   // a new entity's transform may arrive a step after its id
         }
         return true;
     }
 
-    private static long FarRecheckIntervalMs(double excessMetres, bool isEnemy) => isEnemy
-        ? Math.Clamp((long)(excessMetres * EnemyFarMsPerMetre), EnemyFarMinRecheckMs, EnemyFarMaxRecheckMs)
-        : Math.Clamp((long)(excessMetres * FarMsPerMetre), FarMinRecheckMs, FarMaxRecheckMs);
-
-    private bool PlayersMoved(List<WorldPosition> last, double thresholdMetres)
+    private bool PlayersMoved(List<(WorldPosition At, double Reach)> last, double thresholdMetres)
     {
         if (last.Count != _reach.Count) return true;
         var moveSq = thresholdMetres * thresholdMetres;
         for (var i = 0; i < _reach.Count; i++)
         {
             var cur = _reach[i].At;
-            var prev = last[i];
+            if (_reach[i].Reach != last[i].Reach) return true;
+            var prev = last[i].At;
             double dx = cur.X - prev.X, dy = cur.Y - prev.Y, dz = cur.Z - prev.Z;
             if (dx * dx + dy * dy + dz * dz >= moveSq) return true;
         }
         return false;
     }
 
-    private void SnapshotPlayers(List<WorldPosition> dst)
+    private void SnapshotPlayers(List<(WorldPosition At, double Reach)> dst)
     {
         dst.Clear();
         if (dst.Capacity < _reach.Count) dst.Capacity = _reach.Count;
-        for (var i = 0; i < _reach.Count; i++) dst.Add(_reach[i].At);
+        for (var i = 0; i < _reach.Count; i++) dst.Add((_reach[i].At, _reach[i].Reach));
     }
 
     private bool InReach(WorldPosition p)

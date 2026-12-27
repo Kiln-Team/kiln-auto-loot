@@ -4,13 +4,16 @@
 //
 // Persistent spatial cache (0.2.39):
 // - Every entity within (player.Reach + NearMarginMetres) of any active player is always read live every 100 ms scan.
-// - Entities newly added to any component list (or explicitly invalidated, e.g. on EntityDeathEvent) are read live at once.
+// - Entities newly added to any component list (or explicitly invalidated) are read live at once.
 // - Far entities keep their cached position and are re-read on a distance-proportional, staggered schedule
 //   ([FarMinRecheckMs..FarMaxRecheckMs], faster for EnemyComponent when EnemyPause is on). When a player walks or fast-
-//   travels near a cached entity, its cached position immediately enters the near band and is verified live on that scan.
-// - Component lists reuse their last World.Find snapshot while World.EntityCount is unchanged, no change event fired,
-//   and no player moved >= ListMoveMetres, with a staggered periodic safety refresh (ListRefreshMs) so silent swaps are
-//   still bounded.
+//   travels >= PartitionMoveMetres, cached lists immediately re-partition so newly nearby entities enter NearIds on that
+//   very scan and are verified live.
+// - While players stand still (moved < PartitionMoveMetres) and a list was not refreshed, StepPrepare checks 100% of
+//   NearIds live and advances a round-robin slice over FarIds (sweeping all FarIds every ~2 s), avoiding 10 Hz full-list
+//   dictionary walks over thousands of distant static props.
+// - Component lists reuse their last World.Find snapshot while World.EntityCount is unchanged, no change signal fired,
+//   and no player moved >= ListMoveMetres, with a staggered periodic safety refresh (ListRefreshMs).
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Kiln;
@@ -26,18 +29,28 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     /// <summary>Buffer beyond each player's reach where entity positions are always read live every scan.</summary>
     public const double NearMarginMetres = 16.0;
 
+    /// <summary>Player movement that triggers re-partitioning NearIds/FarIds (leaves a 14 m safety buffer).</summary>
+    public const double PartitionMoveMetres = 2.0;
+
     /// <summary>Staggered safety refresh interval for cached World.Find lists when EntityCount and players are still.</summary>
-    public const long ListRefreshMs = 1_000;
+    public const long ListRefreshMs = 2_000;
+
+    /// <summary>Initial staggered refresh window so all 4 lists refresh at least once inside the first second.</summary>
+    public const long InitialStaggerWindowMs = 1_000;
 
     /// <summary>Player movement that triggers an immediate World.Find refresh of cached component lists.</summary>
     public const double ListMoveMetres = 4.0;
 
     /// <summary>Distance-scaled far position recheck bounds (normal lists vs EnemyComponent for EnemyPause).</summary>
-    public const long FarMinRecheckMs = 1_000, FarMaxRecheckMs = 5_000;
+    public const long FarMinRecheckMs = 1_000, FarMaxRecheckMs = 15_000;
     public const long EnemyFarMinRecheckMs = 500, EnemyFarMaxRecheckMs = 2_000;
-    public const double FarMsPerMetre = 35.0, EnemyFarMsPerMetre = 25.0;
+    public const double FarMsPerMetre = 25.0, EnemyFarMsPerMetre = 25.0;
     public const long NoPosRecheckMs = 2_000;
-    public const long PruneEveryMs = 5_000;
+    public const long PruneEveryMs = 10_000;
+    public const long PruneStaleMs = 15_000;
+
+    /// <summary>Fraction of FarIds swept per 100 ms scan while players stand still (1/8 = full sweep every ~0.8 s).</summary>
+    private const int FarSweepSlices = 8;
 
     private struct PosEntry
     {
@@ -54,13 +67,18 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     {
         public readonly List<(EntityId Id, WorldPosition At)> Near = [];
         public readonly List<EntityId> Ids = [];
+        public readonly List<EntityId> NearIds = [];
+        public readonly List<EntityId> FarIds = [];
         public HashSet<EntityId> CurrSet = [];
         public HashSet<EntityId> PrevSet = [];
         public readonly List<WorldPosition> LastPlayerPositions = [];
+        public readonly List<WorldPosition> PartitionPlayerPositions = [];
         public int LastEntityCount = -1;
         public long NextFindMs;
         public int StaggerSlot;
+        public int FarCursor;
         public bool HasIds;
+        public bool PartitionValid;
         public bool Ready;
     }
 
@@ -69,8 +87,9 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     private readonly List<(WorldPosition At, double Reach, double ReachSq, double NearSq)> _reach = [];
     private readonly List<EntityId> _pruneBuf = [];
     private Found? _prepFound;
-    private List<EntityId>? _prepIds;
+    private bool _prepFull;
     private int _prepIndex;
+    private int _prepFarRemaining;
     private int _prepCheap;
     private bool _prepIsEnemy;
     private long _scanNumber;
@@ -123,13 +142,13 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
             _lastPruneMs = _nowMs;
             _pruneBuf.Clear();
             foreach (var (id, entry) in _positions)
-                if (_nowMs - entry.LastSeenMs > PruneEveryMs) _pruneBuf.Add(id);
+                if (_nowMs - entry.LastSeenMs > PruneStaleMs) _pruneBuf.Add(id);
             for (var i = 0; i < _pruneBuf.Count; i++) _positions.Remove(_pruneBuf[i]);
             _pruneBuf.Clear();
         }
         _prepFound = null;
-        _prepIds = null;
-        _prepIndex = _prepCheap = 0;
+        _prepFull = false;
+        _prepIndex = _prepFarRemaining = _prepCheap = 0;
         _prepIsEnemy = false;
         Step();
     }
@@ -147,8 +166,8 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         _reach.Clear();
         _pruneBuf.Clear();
         _prepFound = null;
-        _prepIds = null;
-        _prepIndex = _prepCheap = 0;
+        _prepFull = false;
+        _prepIndex = _prepFarRemaining = _prepCheap = 0;
         _prepIsEnemy = false;
         _scanNumber = 0;
         _nowMs = 0;
@@ -175,7 +194,7 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
                        _entityCount < 0 ||
                        _entityCount != found.LastEntityCount ||
                        _nowMs >= found.NextFindMs ||
-                       PlayersMoved(found.LastPlayerPositions);
+                       PlayersMoved(found.LastPlayerPositions, ListMoveMetres);
 
         _prepFound = found;
         _prepIndex = 0;
@@ -185,7 +204,16 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         if (!needFind)
         {
             Entities += found.Ids.Count;
-            _prepIds = found.Ids;
+            if (!found.PartitionValid || PlayersMoved(found.PartitionPlayerPositions, PartitionMoveMetres))
+            {
+                BeginFullPartition(found);
+            }
+            else
+            {
+                _prepFull = false;
+                var farCount = found.FarIds.Count;
+                _prepFarRemaining = farCount == 0 ? 0 : Math.Min(farCount, Math.Max(CheapTurn, (farCount + FarSweepSlices - 1) / FarSweepSlices));
+            }
             return false;
         }
 
@@ -217,110 +245,185 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         SnapshotPlayers(found.LastPlayerPositions);
         found.NextFindMs = hadIds
             ? _nowMs + ListRefreshMs
-            : _nowMs + ((found.StaggerSlot % 4) + 1) * (ListRefreshMs / 4);
+            : _nowMs + ((found.StaggerSlot % 4) + 1) * (InitialStaggerWindowMs / 4);
         found.HasIds = true;
-        _prepIds = found.Ids;
+        BeginFullPartition(found);
         return true;
+    }
+
+    private void BeginFullPartition(Found found)
+    {
+        _prepFull = true;
+        _prepIndex = 0;
+        _prepFarRemaining = 0;
+        found.NearIds.Clear();
+        found.FarIds.Clear();
+        found.FarCursor = 0;
+        found.PartitionValid = false;
     }
 
     /// <summary>Advances one bounded turn of position reads for the active component: returns after each fresh position
     /// read or <see cref="CheapTurn"/> cached checks. Returns true while more candidates remain, false when done.</summary>
     public bool StepPrepare()
     {
-        var ids = _prepIds;
         var found = _prepFound;
-        if (ids is null || found is null) return false;
+        if (found is null) return false;
+        if (_prepFull) return StepPrepareFull(found);
+        return StepPrepareFast(found);
+    }
+
+    private bool StepPrepareFull(Found found)
+    {
+        var ids = found.Ids;
         var near = found.Near;
         while (_prepIndex < ids.Count)
         {
             var id = ids[_prepIndex++];
-            ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(_positions, id, out var exists);
-            entry.LastSeenMs = _nowMs;
-
-            if (exists && entry.LastReadScan == _scanNumber)
+            var read = ProcessCandidate(id, near, out var isNearBand);
+            if (isNearBand) found.NearIds.Add(id);
+            else found.FarIds.Add(id);
+            if (read || ++_prepCheap >= CheapTurn)
             {
-                if (entry.HasPos && InReach(entry.Pos)) near.Add((id, entry.Pos));
-                if (++_prepCheap >= CheapTurn)
-                {
-                    _prepCheap = 0;
-                    return true;
-                }
-                continue;
+                _prepCheap = 0;
+                return true;
             }
+        }
+        SnapshotPlayers(found.PartitionPlayerPositions);
+        found.PartitionValid = true;
+        _prepFound = null;
+        return false;
+    }
 
-            var needRead = !exists ||
-                           entry.Invalidated ||
-                           (!entry.HasPos
-                               ? _nowMs >= entry.NextReadMs
-                               : (InNearBand(entry.Pos) || _nowMs >= entry.NextReadMs));
-
-            if (!needRead)
+    private bool StepPrepareFast(Found found)
+    {
+        var near = found.Near;
+        var nearIds = found.NearIds;
+        while (_prepIndex < nearIds.Count)
+        {
+            var id = nearIds[_prepIndex++];
+            var read = ProcessCandidate(id, near, out var isNearBand);
+            if (!isNearBand) found.PartitionValid = false;
+            if (read || ++_prepCheap >= CheapTurn)
             {
-                if (++_prepCheap >= CheapTurn)
-                {
-                    _prepCheap = 0;
-                    return true;
-                }
-                continue;
+                _prepCheap = 0;
+                return true;
             }
+        }
 
-            var wasFar = exists && entry.WasFar;
-            var t0 = micros();
-            var at = game.PositionOf(id);
-            var spent = micros() - t0;
-            ReadMicros += spent;
-            SlowestRead = Math.Max(SlowestRead, spent);
-            Reads++;
-
-            entry.LastReadScan = _scanNumber;
-            entry.Invalidated = false;
-            if (at is { } p)
+        var farIds = found.FarIds;
+        var farCount = farIds.Count;
+        while (_prepFarRemaining > 0 && farCount > 0)
+        {
+            if (found.FarCursor >= farCount) found.FarCursor = 0;
+            var id = farIds[found.FarCursor++];
+            _prepFarRemaining--;
+            var read = ProcessCandidate(id, near, out var isNearBand);
+            if (isNearBand) found.PartitionValid = false;
+            if (read || ++_prepCheap >= CheapTurn)
             {
-                entry.Pos = p;
-                entry.HasPos = true;
-                var minExcess = MinExcessDistance(p);
-                if (minExcess <= 1e-6)
+                _prepCheap = 0;
+                return true;
+            }
+        }
+
+        _prepFound = null;
+        return false;
+    }
+
+    /// <summary>Evaluates one candidate id against the position cache; returns true if a live PositionOf call ran.</summary>
+    private bool ProcessCandidate(EntityId id, List<(EntityId Id, WorldPosition At)> near, out bool isNearBand)
+    {
+        ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(_positions, id, out var exists);
+        entry.LastSeenMs = _nowMs;
+
+        if (exists && entry.LastReadScan == _scanNumber)
+        {
+            if (entry.HasPos)
+            {
+                if (InReach(entry.Pos))
                 {
-                    near.Add((id, p));
-                    entry.WasFar = false;
-                    entry.NextReadMs = _nowMs;
-                }
-                else if (minExcess <= NearMarginMetres)
-                {
-                    entry.WasFar = false;
-                    entry.NextReadMs = _nowMs;
+                    near.Add((id, entry.Pos));
+                    isNearBand = true;
                 }
                 else
                 {
-                    var interval = FarRecheckIntervalMs(minExcess, _prepIsEnemy);
-                    entry.NextReadMs = wasFar
-                        ? _nowMs + interval
-                        : _nowMs + 1 + (long)(((ulong)id.Value * 2654435761u) % (ulong)interval);
-                    entry.WasFar = true;
+                    isNearBand = InNearBand(entry.Pos);
                 }
             }
             else
             {
-                entry.HasPos = false;
-                entry.WasFar = false;
-                entry.NextReadMs = _nowMs + NoPosRecheckMs;
+                isNearBand = false;
             }
-            _prepCheap = 0;
-            return true;
+            return false;
         }
-        _prepIds = null;
-        _prepFound = null;
-        return false;
+
+        var inNear = exists && entry.HasPos && InNearBand(entry.Pos);
+        var needRead = !exists ||
+                       entry.Invalidated ||
+                       (!entry.HasPos ? _nowMs >= entry.NextReadMs : (inNear || _nowMs >= entry.NextReadMs));
+
+        if (!needRead)
+        {
+            isNearBand = false;
+            return false;
+        }
+
+        var wasFar = exists && entry.WasFar;
+        var t0 = micros();
+        var at = game.PositionOf(id);
+        var spent = micros() - t0;
+        ReadMicros += spent;
+        SlowestRead = Math.Max(SlowestRead, spent);
+        Reads++;
+
+        entry.LastReadScan = _scanNumber;
+        entry.Invalidated = false;
+        if (at is { } p)
+        {
+            entry.Pos = p;
+            entry.HasPos = true;
+            var minExcess = MinExcessDistance(p);
+            if (minExcess <= 1e-6)
+            {
+                near.Add((id, p));
+                entry.WasFar = false;
+                entry.NextReadMs = _nowMs;
+                isNearBand = true;
+            }
+            else if (minExcess <= NearMarginMetres)
+            {
+                entry.WasFar = false;
+                entry.NextReadMs = _nowMs;
+                isNearBand = true;
+            }
+            else
+            {
+                var interval = FarRecheckIntervalMs(minExcess, _prepIsEnemy);
+                entry.NextReadMs = wasFar
+                    ? _nowMs + interval
+                    : _nowMs + 1 + (long)(((ulong)id.Value * 2654435761u) % (ulong)interval);
+                entry.WasFar = true;
+                isNearBand = false;
+            }
+        }
+        else
+        {
+            entry.HasPos = false;
+            entry.WasFar = false;
+            entry.NextReadMs = _nowMs + NoPosRecheckMs;
+            isNearBand = false;
+        }
+        return true;
     }
 
     private static long FarRecheckIntervalMs(double excessMetres, bool isEnemy) => isEnemy
         ? Math.Clamp((long)(excessMetres * EnemyFarMsPerMetre), EnemyFarMinRecheckMs, EnemyFarMaxRecheckMs)
         : Math.Clamp((long)(excessMetres * FarMsPerMetre), FarMinRecheckMs, FarMaxRecheckMs);
 
-    private bool PlayersMoved(List<WorldPosition> last)
+    private bool PlayersMoved(List<WorldPosition> last, double thresholdMetres)
     {
         if (last.Count != _reach.Count) return true;
-        const double moveSq = ListMoveMetres * ListMoveMetres;
+        var moveSq = thresholdMetres * thresholdMetres;
         for (var i = 0; i < _reach.Count; i++)
         {
             var cur = _reach[i].At;

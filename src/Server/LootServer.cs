@@ -98,7 +98,8 @@ internal sealed class LootServer
     private CommandRegistration? _command;   // "/autoloot near"
     private string? _receivedError;   // why the items-received subscription failed (null: subscribed, or no such event)
     private string? _spawnError;      // why the spawn subscription failed (null: subscribed)
-    private string? _pickupError = "not subscribed yet";   // why the walk-over pickup subscription failed (null: subscribed)
+    private EventSubscription? _pickupSubscription;   // lazy walk-over pickup subscription: active only when a player holds skipped drops or uses salvage rules
+    private string? _pickupError;     // why the walk-over pickup subscription failed (null: available / not failed)
     private bool? _holdWorksSaid;     // what kiln.log last said about keeping walk-over pickups on the ground (null: nothing yet)
     private long _nextHeldLine, _heldAtLine;
     private const long HeldLineMs = 60_000;   // the "pickup: ... stays on the ground" line at most once a minute
@@ -119,11 +120,6 @@ internal sealed class LootServer
         _subscriptions.Add(Events.On<LootEvent>(OnLootGuard, EventPriority.Lowest));
         _subscriptions.Add(Events.On<ItemPickupEvent>(OnItemPickup));
         _subscriptions.Add(Events.On<ItemTossEvent>(e => Salvage(s => s.Tossed(e))));
-        try
-        {
-            _subscriptions.Add(Events.On<EntityDeathEvent>(e => { if (_enabled) _loop?.NotifyEntityChanged(e.Victim); }));
-        }
-        catch (Exception) { }   // kiln.combat unavailable: periodic list refresh still sees corpses
         // loose items mods spawn through Kiln: a ground pickup from one is never ground loot; followed only with automatic
         // salvage on (off in 0.2.21: the rules only mark, and nothing is subscribed)
         _spawnError = AutoSalvage.On ? null : "automatic salvage is off";
@@ -137,19 +133,10 @@ internal sealed class LootServer
         {
             if (_enabled && e.ByPlayer && !e.Canceled && !e.Injected) Salvage(s => s.Opened(e.Guest, e.Host));
         }));
-        // walk-over pickups: the salvage rules follow them, and "Trees with skipped items: Cut down" refuses what a
-        // player's filter leaves (0.2.25, PickupHold)
-        try
-        {
-            _subscriptions.Add(Events.On<ItemPickingUpEvent>(OnPickingUp));
-            _pickupError = null;
-        }
-        catch (Exception e)
-        {
-            _pickupError = e.Message;
-            Log?.Info($"Kiln Auto Loot: no walk-over pickup events ({e.Message}); salvage rules see loot interactions only, and " +
-                      "\"Trees with skipped items: Cut down\" leaves those trees standing");
-        }
+        // walk-over pickups (ItemPickingUpEvent) are subscribed lazily in SyncPickupHolds only while at least one player
+        // uses "Trees with skipped items: Cut down" or salvage rules: keeping an idle subscription arms kiln.decisions'
+        // every-step PickupItemZone world scan (~1.1 ms/step) even when nothing uses it.
+        _pickupError = null;
         // Kiln 0.2.0-dev.32.11's items received, bound by reflection (written for an older SDK): ground pickups for the
         // salvage rules; kiln.log says at each world's start whether it runs
         _receivedError = null;
@@ -172,6 +159,7 @@ internal sealed class LootServer
         _hold.ReleaseAll();   // the world and other mods' pickup listeners can outlive this mod
         ReleasePulls();       // and the pickups kept from their pull: other players' auto-collect takes them again
         StopWorld("the mod unloads");
+        DisposePickupSubscription();
         foreach (var s in _subscriptions) s.Dispose();
         _subscriptions.Clear();
 
@@ -364,6 +352,7 @@ internal sealed class LootServer
         }
         _looting = false;
         _hold.Clear();
+        DisposePickupSubscription();
         StopPulls();
         _blast?.Stop();
         _holdWorksSaid = null;
@@ -708,14 +697,51 @@ internal sealed class LootServer
     }
 
     /// <summary>Sync every player's pickup rule before any failure-prone loot or smash work, so a failed game read or
-    /// another player's failed smash cannot prevent a changed choice/filter from reopening remembered refusals.</summary>
+    /// another player's failed smash cannot prevent a changed choice/filter from reopening remembered refusals. Also
+    /// subscribes/unsubscribes ItemPickingUpEvent on demand so kiln.decisions does not scan PickupItemZone every step
+    /// when no player holds skipped tree drops or configures salvage rules.</summary>
     private void SyncPickupHolds()
     {
         if (_loop is null || _config is null) return;
         var limits = _config.Value.Limits;
         var holdWorks = HoldWorks();
+        var anySalvageRules = false;
         foreach (var (entity, state) in _loop.Players)
+        {
             _hold.Set(state, SmashRules.CutsSkippedTrees(state.Settings, limits, holdWorks) && _loop.Acts(entity));
+            if (!anySalvageRules && !string.IsNullOrWhiteSpace(state.Settings.SalvageRules)) anySalvageRules = true;
+        }
+        var wantPickup = _hold.Any || anySalvageRules;
+        if (wantPickup)
+        {
+            if (_pickupSubscription is null && holdWorks)
+            {
+                try
+                {
+                    _pickupSubscription = Events.On<ItemPickingUpEvent>(OnPickingUp);
+                }
+                catch (Exception e)
+                {
+                    _pickupError = e.Message;
+                    _hold.ReleaseAll();
+                    Log?.Info($"Kiln Auto Loot: no walk-over pickup events ({e.Message}); salvage rules see loot interactions only, and " +
+                              "\"Trees with skipped items: Cut down\" leaves those trees standing");
+                    HoldWorks();
+                }
+            }
+        }
+        else
+        {
+            DisposePickupSubscription();
+        }
+    }
+
+    private void DisposePickupSubscription()
+    {
+        var sub = _pickupSubscription;
+        if (sub is null) return;
+        _pickupSubscription = null;
+        sub.Dispose();
     }
 
     /// <summary>A world's start, with looting on (tick thread): binds the mod's system program (kiln.programs.json) that

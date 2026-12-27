@@ -53,9 +53,9 @@ namespace KilnAutoLoot.Server;
 
 internal sealed class Smash
 {
-    public const long CandidateCacheMs = 250, IdleCandidateCacheMs = 2_000, RetryMs = 1500, GiveUpMs = 30_000;
+    public const long CandidateCacheMs = 250, IdleCandidateCacheMs = 3_000, RetryMs = 1500, GiveUpMs = 30_000;
     public const double NearMarginMetres = 8.0, CandidateMoveMetres = 4.0;
-    public const long FarMinRecheckMs = 3_000, FarMaxRecheckMs = 8_000;
+    public const long FarMinRecheckMs = 3_000, FarMaxRecheckMs = 15_000;
     public const int MaxTries = 3;
     public const long RunBudgetMicros = 4_000;   // all passes' looks in one server step; a pass goes on in the next
     // Smashing's share of the game's ray budget in one server step, all players together: a quarter of the 64 rays and of

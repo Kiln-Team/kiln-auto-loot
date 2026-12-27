@@ -52,9 +52,9 @@ public sealed class StandingStepCostTests(ITestOutputHelper output)
         output.WriteLine($"3 standing players, 12k far (10s): {finds} Find ({finds / 10.0:0.1}/s), " +
                          $"{reads} Position ({reads / 10.0:0}/s), {avgPerStep:0.0} us/step");
 
-        Assert.True(finds <= 60, $"expected <= 60 Find calls over 10 s (got {finds})");
-        Assert.True(reads <= 60_000, $"expected <= 60,000 Position reads over 10 s (got {reads})");
-        Assert.True(avgPerStep <= 200.0, $"expected <= 200 us/step average (got {avgPerStep:0.1} us/step)");
+        Assert.True(finds <= 30, $"expected <= 30 Find calls over 10 s (got {finds})");
+        Assert.True(reads <= 20_000, $"expected <= 20,000 Position reads over 10 s (got {reads})");
+        Assert.True(avgPerStep <= 80.0, $"expected <= 80 us/step average (got {avgPerStep:0.1} us/step)");
     }
 
     [Fact]

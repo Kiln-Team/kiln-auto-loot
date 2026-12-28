@@ -122,8 +122,11 @@ Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zi
 
 ## Using it
 - **F8** opens the settings window (follows Kiln's UI scale in the game and translucent looks); **F9** turns auto loot
-  on and off; **F11** turns the gather focus on and off. When a world starts with auto loot off, a short note says so.
-  Next profile has no key until you give it one. All keys can be changed in Kiln's Keys page.
+  on and off. **F11** turns the gather focus on and off. Next profile has no key until you give it one.
+  All keys can be changed in Kiln's Keys page.
+- If auto loot is off when you enter a world, a reminder should appear once you can play. It shows your toggle key
+  or, if that key is unbound, the key for the settings window. It stays quiet if neither key is bound or the server
+  controls that setting.
 - Every change takes effect at once, except switching the whole mod off and on (that needs the world to start again).
   Window edits save straight away; quick F9 presses are written to disk once shortly after the last press (and when
   the game closes) so rapid toggles do not stall slow disks. On a dedicated server, if the server's reply to your
@@ -183,11 +186,13 @@ loads there but misses most loose items) and a Kiln that knows that game build (
 Bombs and explosive arrows mine (0.2.27) works on the server's side and was tried on game server build 27094742
 with Kiln 0.2.0-dev.32.16. The blast templates and programs are read from that world's game data by name. Where
 the server's Kiln cannot follow the game's blasts, `kiln/logs/kiln.log` says so at the world's start (`blast mining:
-off in this world: ...`) and blasts give what the game gives. `waiting for the game's data` there is normal: the line
-that follows a moment later counts.
+off in this world: ...`) and blasts give what the game gives. If you see `waiting for the game's data`, the mod
+will check again when Kiln reports that the data is ready. Look for a later `blast mining: observing` line.
 
-For every player `kiln/logs/kiln.log` has a `state:` line with what is switched on (looting, smashing, stones, radius,
-profile, ...), at their first settings in a world and after a change.
+With the mod enabled, the server writes a `state:` line to `kiln/logs/kiln.log` after you join and again
+when your settings change. It waits until you finish moving a slider. Each line shows
+what is in effect, including looting, smashing, stones, radius and gather focus. The numbers in these lines start
+over in each world. The server only knows the host's profile and calls custom profiles "custom".
 
 Loot Leveler and other mods that react to the game's pickups see the gear Auto Loot moves out of a chest or corpse
 (when your skip or only list, a quest item, the rarity rule or a bag rule leaves something there): the server's Kiln

@@ -204,9 +204,10 @@ Debug-level and can be per attempt when Debug/Trace logging is enabled; the norm
 - [ ] F9 (auto loot off) with "Smash things around me" still on: nothing breaks around you (0.1.7 kept smashing);
       F9 again: smashing comes back.
 - [ ] Chandeliers, telescopes, showcases, doors, ladders and anything of a quest stay whole.
-- [ ] 0.2.27 (observe-only; off by default) "Bombs and explosive arrows mine" (Smashing page, off by default). kiln.log at the world's start:
-      `blast mining: observing 5 blast programs and 2 explosions; vanilla digs are untouched`. On a slower PC
-      `blast mining: waiting for the game's data` comes first, and that line about a second later (0.2.40). Turn it on,
+- [ ] "Bombs and explosive arrows mine" (Smashing page, off by default). Check kiln.log for
+      `blast mining: observing` once the game data is ready. The counts depend on the game data.
+      `blast mining: waiting for the game's data` may come first. With the switch off, a bomb should make
+      its usual crater without giving extra materials. Turn the switch on and
       throw a bomb at a dirt slope: the crater looks the same as with the switch off, and Grassland Dirt arrives with
       the "+N" popup, about one per two cells removed (stone: one per five). An explosive arrow into stone: Stone
       arrives. With the counter log on, `kiln-auto-loot.log` has `blast: player <id> Terraform_Explosion_TNT_T1 at ...

@@ -1,22 +1,16 @@
 # Changelog
 
 ## 0.2.40
-- **Boulders and barrels beside you should break within about a second again.** With "Only what I can see" on, a wide
-  radius and many hidden things around, 0.2.39 first went through all of them before it looked at what is next to you
-  again. In our tests that took 3 to 11 seconds on most PCs, and minutes where one look costs more than half a
-  millisecond. Now what is near you gets its look every second, and what is further away gets its turn in between.
-- **Loose things in plain view are picked up, however many hidden ones are nearer.** This fault is older than 0.2.39: a
-  twig behind enough hidden things was never looked at while you stood still. Now everything in reach gets its turn. A
-  server step still spends no more time on looking than before.
-- **Things that appear a moment late are no longer missed.** Something could lie there for good, or for up to 15
-  seconds, when its data came a moment after the thing itself. A chest whose arrival the game reports again and again
-  opens too.
-- **"Bombs and explosive arrows mine" should now work where it gave nothing.** On many PCs the mod asked for the game's
-  blast data a second too early and never again; `kiln.log` then said "blast templates or programs are missing". Now it
-  asks once the data is there.
-- **A short note when a world starts and Auto Loot is off,** with your key: "Auto loot is off. F9 turns it on."
-- **`kiln.log` has one line per player with what is switched on** (looting, smashing, stones, radius, profile and so
-  on), at the start and after a change. That makes it much easier to help you.
+- With **"Only what I can see"** on, nearby boulders and barrels should break sooner again. In 0.2.39 the mod
+  could spend minutes checking hidden things before it looked beside you again.
+- Visible drops and chests should get their turn even when there are lots of hidden things or new drops nearby.
+  Distant things and things that just came into view can still take longer, especially on a busy server.
+- The mod checks again when something appears before its game data arrives.
+- **"Bombs and explosive arrows mine"** should now work when the game loads blast data late. It stays off by default.
+- If auto loot is off when you enter a world, you should see a short reminder with your key once you can play.
+  It stays quiet if the server controls that setting or both the toggle and settings keys are unbound.
+- The server's `kiln.log` now shows which settings are in effect for each player. These lines use local numbers
+  and leave out player names and custom profile names.
 - The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
 
 ## 0.2.39

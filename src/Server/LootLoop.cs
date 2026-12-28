@@ -469,11 +469,25 @@ internal sealed class LootLoop
     public void NotifyEntityChanged(EntityId entity)
     {
         _index.InvalidateEntity(entity);
-        if (!_templates.Remove(entity, out var old)) return;
-        var key = KeyOf(entity, old.Serial);
+        if (_templates.Remove(entity, out var old))
+        {
+            StartOver(KeyOf(entity, old.Serial));
+            return;
+        }
+        // not looked up now, so its key is not known: when it is looked up next (a cap for what never comes near)
+        if (_changed.Count >= ChangedMemory) _changed.Clear();
+        _changed.Add(entity);
+    }
+
+    private const int ChangedMemory = 4_096;
+    private readonly HashSet<EntityId> _changed = [];   // reported anew while the loop had no template for them
+
+    /// <summary>What was done with the target so far no longer counts; its opening delay runs on.</summary>
+    private void StartOver(ulong key)
+    {
         foreach (var p in _players.Values)
         {
-            p.Visits.Forget(key);
+            p.Visits.Renew(key);
             p.Pickups.Forget(key);
             p.Sight.Remove(key);
             p.PendingSight.Remove(key);
@@ -491,6 +505,7 @@ internal sealed class LootLoop
         _players.Clear();
         _sightTurns.Reset();
         _templates.Clear();
+        _changed.Clear();
         _judged.Clear();
         _critters.Reset();
         _fish.Reset();
@@ -2365,6 +2380,7 @@ internal sealed class LootLoop
         var again = rule is not null ? long.MaxValue
             : _clock.NowMs + UnknownAgainMs + (long)((ulong)e.Value * 2654435761u % (ulong)UnknownSpreadMs);
         _templates[e] = (serial, rule, _scanNumber, info.Template, stamp, again);
+        if (_changed.Count != 0 && _changed.Remove(e)) StartOver(KeyOf(e, serial));
         return (KeyOf(e, serial), rule);
     }
 

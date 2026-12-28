@@ -74,6 +74,36 @@ public sealed class ListGapTests
         Assert.InRange(rig.Game.InspectCalls - before, 200 * 3, 200 * 6);   // each one every 10 to 15 s
     }
 
+    [Fact]
+    public void A_reported_harvest_target_is_harvested_again_after_a_short_absence()
+    {
+        var rig = Rig();
+        var bush = rig.Game.Add(LoopRig.Bush, 2, [LootLoop.InventoryComponent]);
+        rig.Loop.Scan();
+        Assert.Single(rig.Game.Loots);
+        bush.Components.Clear();
+        rig.ScanFor(10_000);
+        bush.Components.Add(LootLoop.InventoryComponent);
+        rig.Loop.NotifyEntityChanged(bush.Id);
+        rig.ScanFor(300);
+        Assert.Equal(2, rig.Game.Loots.Count);
+    }
+
+    [Fact]
+    public void Joins_reported_again_and_again_do_not_hold_a_chest_shut()
+    {
+        var rig = Rig(openDelay: 1);
+        var chest = rig.Game.Add(LoopRig.Chest, 2, [LootLoop.InventoryComponent]);
+        chest.Slots = [new ContainerSlot(0, 1, 3)];
+        rig.Loop.Scan();
+        for (var i = 0; i < 6 && rig.Game.Moves.Count == 0 && rig.Game.Loots.Count == 0; i++)
+        {
+            rig.ScanFor(900);
+            rig.Loop.NotifyEntityChanged(chest.Id);
+        }
+        Assert.True(rig.Game.Moves.Count + rig.Game.Loots.Count > 0);
+    }
+
     // ---------------------------------------------------------------- smashing
 
     private static readonly Guid Stone = new("22222222-0000-0000-0000-000000000002");

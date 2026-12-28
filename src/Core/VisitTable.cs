@@ -160,8 +160,18 @@ public sealed class VisitTable
         }
     }
 
-    /// <summary>Forget a target (it left the world).</summary>
-    public void Forget(ulong host) => _byHost.Remove(host);
+    /// <summary>The target was reported anew: its accepts and harvests start over. The opening delay still counts from
+    /// when the target was first seen, so reports again and again do not hold it shut.</summary>
+    public void Renew(ulong host)
+    {
+        if (_byHost.TryGetValue(host, out var s)) Clear(s);
+    }
+
+    private static void Clear(Visit s)
+    {
+        s.OfferId = 0; s.Accepts = 0; s.AcceptTick = 0; s.Loots = 0; s.LastLootMs = 0; s.RetryAfterMs = 0;
+        s.NextFullPollMs = 0; s.WaitingFull = false; s.FirstAcceptGiven = false;
+    }
 
     private Visit Touch(ulong host, long now)
     {
@@ -178,8 +188,8 @@ public sealed class VisitTable
         }
         else if (now - s.LastSeen > ReArmMs)
         {
-            s.OfferId = 0; s.Accepts = 0; s.AcceptTick = 0; s.Loots = 0; s.LastLootMs = 0; s.RetryAfterMs = 0;
-            s.NextFullPollMs = 0; s.WaitingFull = false; s.FirstAcceptGiven = false; s.FirstSeen = now;   // a new visit
+            Clear(s);
+            s.FirstSeen = now;   // a new visit
         }
         s.LastSeen = now;
         return s;

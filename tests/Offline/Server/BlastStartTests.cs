@@ -19,6 +19,7 @@ public sealed class BlastStartTests
         public bool Ready { get; set; }
         public bool ProgramsThere = true;
         public float Radius = 2.5f;
+        public uint SpawnProgram = 1;
         public Action? Handler;
         public int Hooks, Attached, Open, Looks;
         public void OnReady(Action handler) { Hooks++; Handler = handler; }
@@ -33,7 +34,7 @@ public sealed class BlastStartTests
         }
         public (uint Program, float Radius) Dig(string name) =>
             ProgramsThere ? (7u, Radius) : throw new InvalidOperationException($"{name}: no unique radius config");
-        public uint IdOf(Guid program) => 1;
+        public uint IdOf(Guid program) => SpawnProgram;
         public BlastWatch Attach(uint program, string native, NativeStage stage, NativeWrapHandler handler)
         {
             Attached++; Open++;
@@ -98,6 +99,17 @@ public sealed class BlastStartTests
         Assert.Equal(All, _kiln.Open);
         Assert.Empty(_lines);
         Assert.Equal([16u], _mining.Players);    // the players' choice stays
+    }
+
+    [Fact]
+    public void A_reload_that_changes_only_the_runtime_program_ids_replaces_old_observers()
+    {
+        _kiln.Ready = true;
+        _mining.Start();
+        _kiln.SpawnProgram++;
+        _kiln.DataReady();
+        Assert.Equal(2 * All, _kiln.Attached);
+        Assert.Equal(All, _kiln.Open);
     }
 
     [Fact]

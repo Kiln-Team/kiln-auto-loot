@@ -495,14 +495,17 @@ internal sealed class BlastMining
                 if (!ValidFootprint(default, dig.Radius) || dig.Radius > BlastRules.MaxRange) throw new InvalidOperationException($"{t.Name}: unsupported radius");
                 templates.Add(reference, dig);
             }
-            var found = string.Join(' ', templates.Select(t => $"{t.Key}:{t.Value.Program}:{t.Value.Radius:R}").Concat(catalog.Spawners.Select(x => x.Program.ToString())));
+            // Attach uses runtime ids, which can change on reload even when the program GUIDs are unchanged.
+            var spawners = catalog.Spawners.Select(x => (x.Program, Id: _kiln.IdOf(x.Program))).ToArray();
+            var found = string.Join(' ', templates.Select(t => $"{catalog.Terraforms[t.Key].Template}:{t.Value.Program}:{t.Value.Radius:R}")
+                .Concat(spawners.Select(x => $"{x.Program}:{x.Id}")));
             if (_handles.Count == 0 || found != _found)
             {
                 Unwatch();
                 _catalog = catalog;
                 _templates = templates;
-                foreach (var (program, _) in catalog.Spawners)
-                    _handles.Add(_kiln.Attach(_kiln.IdOf(program), "spawnEntity", NativeStage.After, OnSpawn));
+                foreach (var (_, id) in spawners)
+                    _handles.Add(_kiln.Attach(id, "spawnEntity", NativeStage.After, OnSpawn));
                 // Every terraforming program, not just the five that earn loot. Pickaxes use a connected player argument.
                 _handles.Add(_kiln.Attach(0, "terraforming", NativeStage.Before, OnBeforeTerraforming));
                 _handles.Add(_kiln.Attach(0, "terraforming", NativeStage.After, OnAfterTerraforming));

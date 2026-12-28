@@ -201,6 +201,27 @@ public sealed class SightTurnTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void A_chest_keeps_its_opening_delay_while_it_waits_longer_than_a_visit_for_another_ray()
+    {
+        var rig = new LoopRig(s => { s.OpenDelay = 1; s.VisibleOnly = true; });
+        var chest = rig.Game.Add(LoopRig.Chest, 2, LoopRig.OfferInv);
+        chest.Offer = new Offer(true, false, 7);
+        chest.Slots = [new ContainerSlot(1, 6, 2)];
+        rig.StepAfter(100);
+        Assert.Equal(1, rig.Game.ActualSightRays);
+        for (var i = 0; i < 150; i++)
+        {
+            rig.Game.RaysLeft = 0;
+            rig.StepAfter(100);
+        }
+        Assert.Empty(rig.Game.Interacts); // no permission to open blind
+        rig.Game.RaysLeft = 1;
+        rig.StepAfter(100);
+        Assert.Equal(2, rig.Game.ActualSightRays);
+        Assert.Equal(chest.Id, Assert.Single(rig.Game.Interacts).Host);
+    }
+
+    [Fact]
     public void A_chest_in_view_opens_after_its_delay_while_hidden_things_want_every_ray()
     {
         var g = new Ground(hidden: 160, rayMicros: 600);

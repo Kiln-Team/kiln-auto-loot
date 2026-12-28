@@ -160,6 +160,15 @@ public sealed class VisitTable
         }
     }
 
+    /// <summary>An otherwise eligible container is still in reach, waiting for a sight check. Keep an existing
+    /// visit alive without starting one, reviving an expired one or granting permission to take anything.</summary>
+    internal void WaitingForSight(ulong host)
+    {
+        if (!_byHost.TryGetValue(host, out var s)) return;
+        var now = _clock.NowMs;
+        if (now - s.LastSeen <= ReArmMs) s.LastSeen = now;
+    }
+
     /// <summary>The target was reported anew: its accepts and harvests start over. The opening delay still counts from
     /// when the target was first seen, so reports again and again do not hold it shut.</summary>
     public void Renew(ulong host)

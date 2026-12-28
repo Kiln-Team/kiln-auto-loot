@@ -1323,8 +1323,8 @@ internal sealed class LootLoop
         if (!InSight(p, gp, e, key, rule, at, bodyCorpse))
         {
             ProbeTrace.Note(e, "container: not in sight");
-            if (HiddenNow(p, key) && !_unread.Told(key))
-                UnreadSightLine(p, e, key, rule, d2);
+            if (!HiddenNow(p, key)) p.Visits.WaitingForSight(key);
+            else if (!_unread.Told(key)) UnreadSightLine(p, e, key, rule, d2);
             return;
         }
         var taken = _game.LootTaken(e);

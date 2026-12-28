@@ -40,6 +40,10 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     /// <summary>Player movement that triggers an immediate World.Find refresh of cached component lists.</summary>
     public const double ListMoveMetres = 4.0;
 
+    /// <summary>An entity can be reported before it has the component it is found by. This long after a report the lists
+    /// are found once more (once for all reports in that time), not only at the next safety refresh.</summary>
+    public const long LateComponentMs = 300;
+
     /// <summary>Distance-scaled far position recheck bounds for static entities.</summary>
     public const long FarMinRecheckMs = 1_000, FarMaxRecheckMs = 15_000;
     public const double FarMsPerMetre = 25.0;
@@ -95,6 +99,7 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     private int _entityCount = -1;
     private int _nextStaggerSlot;
     private bool _dirty;
+    private long? _againMs;   // when the lists are found once more after a report (LateComponentMs)
 
     /// <summary>This step's World.Find calls and position reads, with their individual and total times.</summary>
     public int Finds, Reads, Entities;
@@ -118,6 +123,7 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     public void InvalidateEntity(EntityId id)
     {
         _dirty = true;
+        _againMs ??= clock.NowMs + LateComponentMs;
         _positions.Remove(id);
     }
 
@@ -132,6 +138,11 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         _scanNumber++;
         _nowMs = clock.NowMs;
         _entityCount = game.EntityCount();
+        if (_againMs is { } again && _nowMs >= again)
+        {
+            _againMs = null;
+            _dirty = true;
+        }
 
         foreach (var found in _near.Values)
         {
@@ -186,6 +197,7 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         _entityCount = -1;
         _nextStaggerSlot = 0;
         _dirty = false;
+        _againMs = null;
         Step();
     }
 

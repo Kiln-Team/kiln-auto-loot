@@ -65,6 +65,7 @@ internal sealed class Smash
     public const long CandidateCacheMs = 250, IdleCandidateCacheMs = 3_000, RetryMs = 1500, GiveUpMs = 30_000;
     public const double NearMarginMetres = 8.0, CandidateMoveMetres = 4.0;
     public const long FarMinRecheckMs = 3_000, FarMaxRecheckMs = 15_000;
+    public const long LateComponentMs = CandidateIndex.LateComponentMs;
     public const int MaxTries = 3;
     public const long RunBudgetMicros = 4_000;   // all passes' looks in one server step; a pass goes on in the next
     // Smashing's share of the game's ray budget in one server step, all players together: a quarter of the 64 rays and of
@@ -217,6 +218,7 @@ internal sealed class Smash
     private int _candidatesEntityCount = -1;
     private long _candidatesGen;
     private bool _candidatesDirty;
+    private long? _reportedMs;   // when the last entity was reported (InvalidateEntity)
     private readonly Dictionary<uint, WorldPosition> _lastCandidatePlayerPos = new();
     private struct SmashPos
     {
@@ -299,6 +301,7 @@ internal sealed class Smash
     {
         // A creation can put an entirely new id in range before the normal 250 ms hit refresh.
         _candidatesAt = null;
+        _reportedMs = _nowMs();
         var id = entity.Value;
         _posCache.Remove(id);
         var known = _known.Remove(id);
@@ -318,6 +321,7 @@ internal sealed class Smash
         _candidatesEntityCount = -1;
         _candidatesGen = 0;
         _candidatesDirty = false;
+        _reportedMs = null;
         _lastCandidatePlayerPos.Clear();
         _posCache.Clear();
         _posPruneBuf.Clear();
@@ -567,12 +571,9 @@ internal sealed class Smash
                     _candidates = _world.Candidates();
                     _candidatesAt = now;
                     _candidatesEntityCount = entityCount;
-                    _candidatesDirty = false;
+                    // reported a moment ago: it may not have the component it is found by yet, so once more next time
+                    _candidatesDirty = _reportedMs is { } r && now - r < LateComponentMs;
                     _candidatesGen++;
-                    _lastCandidatePlayerPos[player.Value] = position;
-                }
-                else if (moved)
-                {
                     _lastCandidatePlayerPos[player.Value] = position;
                 }
                 // Snapshot into the pass's own buffer: KilnSmashWorld.Candidates() reuses one List on its next call.

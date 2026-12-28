@@ -104,6 +104,30 @@ public sealed class ListGapTests
         Assert.True(rig.Game.Moves.Count + rig.Game.Loots.Count > 0);
     }
 
+    [Fact]
+    public void A_pickup_whose_component_comes_a_moment_after_the_join_is_taken_at_once()
+    {
+        var rig = Rig();
+        var e = rig.Game.Add(LoopRig.Twig, 2, []);
+        rig.ScanFor(5_000);
+        rig.Loop.NotifyEntityChanged(e.Id);
+        rig.ScanAfter(100);
+        BecomesTwig(e);
+        var took = Until(rig, () => rig.Game.Loots.Any(l => l.Host == e.Id), 20_000);
+        Assert.InRange(took, 0, 500);
+    }
+
+    [Fact]
+    public void A_burst_of_joins_costs_one_more_list_not_one_a_scan()
+    {
+        var rig = Rig();
+        rig.ScanFor(5_000);
+        var before = rig.Game.FindCalls[LootLoop.InventoryComponent];
+        for (var i = 0; i < 10; i++) rig.Loop.NotifyEntityChanged(new EntityId(50_000u + (uint)i));
+        rig.ScanFor(1_500);
+        Assert.InRange(rig.Game.FindCalls[LootLoop.InventoryComponent] - before, 2, 3);
+    }
+
     // ---------------------------------------------------------------- smashing
 
     private static readonly Guid Stone = new("22222222-0000-0000-0000-000000000002");
@@ -215,6 +239,33 @@ public sealed class ListGapTests
         _world.Props[e].At = new WorldPosition(2, 0, 0);
         _world.Count++;
         Assert.Equal(1_000, HitAfter(e, 60_000));
+    }
+
+    [Fact]
+    public void A_stone_whose_component_comes_a_moment_after_the_join_is_hit_in_the_next_pass()
+    {
+        Pass(A);
+        _now += 1_000; Pass(A);
+        _now += 900;
+        var e = Add(1, listed: false);
+        _smash.InvalidateEntity(e);
+        _now += 100; Pass(A);
+        _world.Props[e].Listed = true;
+        Assert.Equal(1_000, HitAfter(e, 60_000));
+    }
+
+    [Fact]
+    public void A_player_who_moved_gets_a_new_list_also_when_another_player_just_had_one()
+    {
+        Pass(A);
+        _now += 100; Pass(B);
+        _now += 3_000; Pass(A);          // the list everybody shares
+        _now += 100; Pass(B, x: 30);     // moved: this list is 100 ms old and is shared
+        var e = Add(1, x: 30);           // near the place where the second player stands now; nobody reports it
+        _now += 900; Pass(A);
+        _now += 100;
+        Pass(B, x: 30);
+        Assert.Contains(e, _world.Hits);
     }
 
     [Fact]

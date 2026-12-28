@@ -503,12 +503,15 @@ internal sealed class Smash
     /// one player's pass that wants every ray never leaves another without.</summary>
     public int BeginStep(int players, long usedMicros = 0)
     {
+        // A turn in which the game refused even the first ray did not use anyone's share. Passing it on
+        // can lock out the same player forever when other work spends the ray budget every other step.
+        var retry = _stepRefused && _stepRays == 0;
         _stepMicros = usedMicros > 0 ? usedMicros : 0;
         _stepRayMicros = 0;
         _stepRays = 0;
         _stepRefused = false;
         if (players <= 0) return _turn = 0;
-        return _turn = (_turn + 1) % players;
+        return _turn = (_turn + (retry ? 0 : 1)) % players;
     }
 
     /// <summary>The player has a pass that goes on in the next server step (call <see cref="Resume"/> then).</summary>

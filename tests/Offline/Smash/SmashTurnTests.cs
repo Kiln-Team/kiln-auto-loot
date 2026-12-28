@@ -256,6 +256,21 @@ public sealed class SmashTurnTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Other_rays_using_every_other_step_do_not_lock_out_the_same_player()
+    {
+        using var host = new Hosted(600, twoPlayers: true);
+        var props = HiddenProps(host.Place, 90);
+        for (var i = 0; i < 2400; i++)
+        {
+            host.Place.OthersMicros = i % 2 == 0 ? 500 : 0;
+            host.Run(0.01); // one server step
+        }
+        foreach (var player in new[] { host.Player, host.Second })
+            Assert.Equal(props.Count, props.Count(p => p.Looks.ContainsKey(player.Value)));
+        Assert.Equal(1, host.Place.MostStepRays);
+    }
+
+    [Fact]
     public void A_first_answer_that_used_up_the_step_is_kept_for_the_second_one_in_the_next()
     {
         using var host = new Hosted(rayMicros: 600);

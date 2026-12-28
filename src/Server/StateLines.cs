@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: MIT
+using System.Globalization;
+using Kiln;
+using KilnAutoLoot.Core;
+
+namespace KilnAutoLoot.Server;
+
+/// <summary>kiln.log, also without the counter log: one line per player with the switches that decide what is picked up
+/// and smashed, at the player's first settings in a world and after each change (0.2.40). Until then a player's report
+/// did not say whether Auto Loot was on at all. A change is written once nothing changed for <see cref="QuietMs"/>, so a
+/// slider being dragged gives one line; a line that says the same as the player's last one is left out. Tick thread.</summary>
+internal sealed class StateLines(Action<string> line)
+{
+    public const long QuietMs = 2_000;
+
+    private readonly Dictionary<EntityId, long> _due = new();
+    private readonly Dictionary<EntityId, string> _said = new();
+    private readonly List<EntityId> _now = [];
+
+    /// <summary>The player's settings, profile or focus may be others now. <paramref name="waitMs"/>: for a player who just
+    /// joined, whose game may still send its own settings.</summary>
+    public void Changed(EntityId player, long nowMs, long waitMs = QuietMs) => _due[player] = nowMs + waitMs;
+
+    public void Left(EntityId player)
+    {
+        _due.Remove(player);
+        _said.Remove(player);
+    }
+
+    public void Clear()
+    {
+        _due.Clear();
+        _said.Clear();
+    }
+
+    /// <summary>Each server step; free while nothing changed.</summary>
+    public void Step(long nowMs, Func<EntityId, string?> text)
+    {
+        if (_due.Count == 0) return;
+        _now.Clear();
+        foreach (var (player, at) in _due)
+            if (nowMs >= at) _now.Add(player);
+        foreach (var player in _now)
+        {
+            _due.Remove(player);
+            if (text(player) is not { } t || (_said.TryGetValue(player, out var last) && last == t)) continue;
+            _said[player] = t;
+            line(t);
+        }
+    }
+
+    /// <summary>The line. <paramref name="s"/>: the settings in effect, after the server's limits. <paramref name="profile"/>:
+    /// null when this server does not know it (a guest's profiles stay in their own game).</summary>
+    public static string Text(EntityId player, PersonalSettings s, string? profile, string? focus)
+    {
+        static string On(bool b) => b ? "on" : "off";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"state: player {player}: looting {On(s.Looting)}, smashing {On(s.Smash)}, ground loot {On(s.GroundLoot)}, " +
+            $"stones {On(s.Stones)}, visible only {On(s.VisibleOnly)}, radius {s.Radius:0.#} m, corpses only {On(s.CorpsesOnly)}, " +
+            $"profile {(profile is null ? "not known here" : $"\"{LootServer.SkipText(profile)}\"")}, " +
+            $"gather focus {focus ?? "off"}, only list {On(s.ItemFilter == FilterMode.Only)}");
+    }
+}

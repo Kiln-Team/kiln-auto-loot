@@ -20,6 +20,7 @@ internal sealed class LootServer
         _altars = new AltarZones();
         _smash = new Smash(data, new KilnSmashWorld(_altars, DiscoveryCount));
         _hold = new PickupHold(ReevaluatePickup, _altars.Contains);
+        _state = new StateLines(KeyLine);
     }
 
     public Data Data { get; }
@@ -176,15 +177,32 @@ internal sealed class LootServer
 
     /// <summary>The local player's settings, from the client part in a hosted game (same process). Tick thread. No skip
     /// ids: the server part reads the same Data as the hosting game, whose item table has the game's English and German
-    /// names, so the skip list matches here as it does in the window.</summary>
-    public void SetLocalPersonal(EntityId player, PersonalSettings settings)
+    /// names, so the skip list matches here as it does in the window. <paramref name="profile"/>: the profile in use, for
+    /// the state line in kiln.log.</summary>
+    public void SetLocalPersonal(EntityId player, PersonalSettings settings, string? profile = null)
     {
         _hostPersonal = (player, settings.Clone());
+        _hostProfile = profile;
         if (_loop is null) return;   // applied when the world starts
         _loop.SetPersonal(player, settings.Clone());
         SyncPickupHolds();
         SettingsLine(player, "host");
+        StateChanged(player);
         SendInfo(player);
+    }
+
+    private readonly StateLines _state;
+    private string? _hostProfile;
+    private Func<EntityId, string?>? _stateText;
+
+    private void StateChanged(EntityId player, long waitMs = StateLines.QuietMs) => _state.Changed(player, _clock.NowMs, waitMs);
+
+    private string? StateText(EntityId player)
+    {
+        if (_loop is null || !_loop.Players.ContainsKey(player)) return null;
+        var focus = _loop.FocusOf(player);
+        var item = focus == 0 ? null : Data.Items.TryGet(focus, out var row) ? $"\"{ItemTable.DisplayOf(row, german: false)}\"" : $"item {focus}";
+        return StateLines.Text(player, _loop.SettingsOf(player), _hostPersonal?.Player == player ? _hostProfile : null, item);
     }
 
     /// <summary>The host's own command (the gather focus key), from the client part in the same process. Tick thread.
@@ -317,7 +335,11 @@ internal sealed class LootServer
         Kiln.Players.Left += OnLeft;
         foreach (var p in Kiln.Players.All) _loop.Join(p.Entity);
 #pragma warning restore KILN121
-        if (_hostPersonal is { } lp) _loop.SetPersonal(lp.Player, lp.Settings.Clone());
+        if (_hostPersonal is { } lp)
+        {
+            _loop.SetPersonal(lp.Player, lp.Settings.Clone());
+            StateChanged(lp.Player);
+        }
         if (_hostWindow is { } lw) _loop.SetWindowOpen(lw.Player, lw.Open);
         SyncPickupHolds();
         var loop = _loop;
@@ -361,7 +383,9 @@ internal sealed class LootServer
         StopPulls();
         _blast?.Stop();
         _hostPersonal = null;
+        _hostProfile = null;
         _hostWindow = null;
+        _state.Clear();
         _nextHeldLine = _heldAtLine = 0;
         if (_enabled)
         {
@@ -391,7 +415,11 @@ internal sealed class LootServer
         WorldData.Apply(s);
         _loop.Configure(s);
         SyncPickupHolds();
-        foreach (var p in _loop.Players.Keys) SendInfo(p);
+        foreach (var p in _loop.Players.Keys)
+        {
+            StateChanged(p);   // a limit may have changed what is in effect
+            SendInfo(p);
+        }
     }
 
     // EntityCount alone misses a removal and creation in the same step, including reuse of the same id.
@@ -462,6 +490,7 @@ internal sealed class LootServer
         _loop.Join(p.Entity);
         var host = IsHostPlayer(p.Entity);
         if (host && _hostPersonal is { } lp && lp.Player == p.Entity) _loop.SetPersonal(lp.Player, lp.Settings.Clone());
+        StateChanged(p.Entity, LootLoop.SettingsWaitMs);   // sooner once their own settings are here
         SyncPickupHolds();
         if (host) SendInfo(p.Entity);
     }
@@ -472,6 +501,7 @@ internal sealed class LootServer
         _sendInfoWarned.Remove(p.Entity);
         _hold.Left(p.Entity);
         _blast?.Left(p.Entity);
+        _state.Left(p.Entity);
         Salvage(s => s.Left(p.Entity));
         if (_loop is null) return;
         _loop.Leave(p.Entity);
@@ -502,6 +532,7 @@ internal sealed class LootServer
     {
         if (!_running || _loop is null) return;
         if (!_loop.Command(player, kind, apply: _enabled && _looting).Reply) return;
+        StateChanged(player);   // the gather focus
         SyncPickupHolds();
         SendInfo(player);
     }
@@ -516,6 +547,7 @@ internal sealed class LootServer
             if (!read && _badJsonLogged.Add(player))
                 Log?.Warn($"Kiln Auto Loot: player {player} sent settings that do not read; keeping the previous ones");
             SettingsLine(player, "sent");
+            StateChanged(player);
             SendInfo(player);
         }
     }
@@ -613,6 +645,7 @@ internal sealed class LootServer
                 else SmashStep(_loop.LastStepMicros);
             }
             CounterLine();
+            _state.Step(_clock.NowMs, _stateText ??= StateText);
         }
         catch (Exception e)
         {

@@ -84,7 +84,7 @@ internal sealed class Smash
     public const long HiddenKeepMs = 5_000;
     public const double SightStillMetres = 1.0;
     public const long SightRetryMs = 5_000;      // a target's check did not answer: left this long, then asked again
-    private const long UnansweredMs = 1_000;     // a pass whose rays are all refused waits this long at a target
+    private const long DoorWaitMs = 1_000;       // leave a prop for the next pass if the door index stays unavailable
     // Where a check looks, from the player's eye: the prop itself (0.6 m above its origin, the middle of a barrel or a
     // crate), then, only when that is blocked or does not answer, the point 1.5 m above it (all that was looked at
     // before 0.2.12). Both are in the target's own origin column, never moved sideways past a wall (as SightTrace's
@@ -103,8 +103,8 @@ internal sealed class Smash
         public readonly List<EntityId> InReach = [];
         public readonly List<(double Dist, EntityId Id)> HitsBuf = [];
         public readonly List<(double Dist, SmashTarget Target, SmashKind Kind)> Wanted = [];
-        /// <summary>Since when no ray of this pass was answered (-1: the last one was).</summary>
-        public long UnansweredSinceMs;
+        /// <summary>Since when the door index has been unavailable to this pass (-1: no wait).</summary>
+        public long DoorWaitSinceMs;
         public bool Active;
         public bool HasCandidates;
         public bool LivePositions;
@@ -124,7 +124,7 @@ internal sealed class Smash
             InReach.Clear();
             HitsBuf.Clear();
             Wanted.Clear();
-            UnansweredSinceMs = -1;
+            DoorWaitSinceMs = -1;
             ScanAt = 0;
             Next = 0;
             Hits = 0;
@@ -768,16 +768,17 @@ internal sealed class Smash
             if (dist > sw.Radius) continue;
             if (sightDecides)
             {
-                var rays = _stepRays;
-                var seen = Look(player, target, position, now);
-                if (_stepRays > rays) pass.UnansweredSinceMs = -1;
+                var seen = Look(player, target, position, now, out var doorWait);
+                if (seen != Sight.Later) pass.DoorWaitSinceMs = -1;
                 if (seen == Sight.Later)
                 {
-                    // no ray left in this step: the target keeps its place. When none was answered for a second, one
-                    // target a step is left for the next pass (never hit blind), so rays that never come do not hold
-                    // the pass here for good.
-                    if (pass.UnansweredSinceMs < 0) pass.UnansweredSinceMs = now;
-                    else if (now - pass.UnansweredSinceMs >= UnansweredMs) pass.Next++;
+                    // Another player or pass can spend the budget for more than a second. That says nothing about
+                    // this target. Only an actual refusal at a door can move it aside for the rest of this pass.
+                    if (doorWait)
+                    {
+                        if (pass.DoorWaitSinceMs < 0) pass.DoorWaitSinceMs = now;
+                        else if (now - pass.DoorWaitSinceMs >= DoorWaitMs) pass.Next++;
+                    }
                     stopped = true;
                     break;
                 }
@@ -872,8 +873,9 @@ internal sealed class Smash
     /// share, <see cref="MaxRaysPerStep"/> and <see cref="MaxRayMicrosPerStep"/>, or the game's budget); the next step
     /// asks again, only at the point above when the prop itself was already found blocked (0.2.40; where one ray takes
     /// longer than all the game gives a step, both in one step never came).</summary>
-    private Sight Look(EntityId player, in SmashTarget t, WorldPosition position, long now)
+    private Sight Look(EntityId player, in SmashTarget t, WorldPosition position, long now, out bool doorWait)
     {
+        doorWait = false;
         var key = (player.Value, t.Entity.Value);
         var kept = _sight.TryGetValue(key, out var c) && c.Until > now && c.Serial == t.Serial && c.Stamp == t.Stamp;
         if (kept && !c.BodyOnly && (now - c.AskedMs < SightCacheMs || c.From.DistanceTo(position) <= SightStillMetres)) return c.Answer;
@@ -898,6 +900,7 @@ internal sealed class Smash
         }
         if (answer == Sight.Later)
         {
+            doorWait = _world.LastSightRefusal == DoorSight.IndexUnavailable;
             Sights.Later++;
             return answer;   // the pass asks again in the next step
         }
@@ -933,7 +936,7 @@ internal sealed class Smash
         var t0 = _micros();
         var answer = _world.LineOfSight(player, target, height);
         _stepRayMicros += _micros() - t0;
-        if (answer == Sight.Later) _stepRefused = true;
+        if (answer == Sight.Later) _stepRefused = _world.LastSightRefusal != DoorSight.IndexUnavailable;
         else _stepRays++;
         return answer;
     }

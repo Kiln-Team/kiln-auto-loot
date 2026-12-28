@@ -287,6 +287,40 @@ public sealed class SmashTurnTests(ITestOutputHelper output)
         Assert.Equal(1, host.Place.MostStepRays);
     }
 
+    [Theory]
+    [InlineData(10)]
+    [InlineData(125)]
+    [InlineData(600)]
+    [InlineData(1100)]
+    public void Eight_players_share_one_budget_even_when_other_work_spends_three_steps_out_of_four(long rayMicros)
+    {
+        var place = new Place { Now = Place.Start, RayMicros = rayMicros };
+        var smash = new Smasher(null!, place, () => place.Now, Table, () => place.Micros);
+        var players = Enumerable.Range(1, 8).Select(i => new EntityId((uint)i)).ToArray();
+        var props = HiddenProps(place, 40);
+        props.Add(place.Add(99)); // exercise the scheduler beyond the 50 m cap, without changing real settings
+        var settings = new PersonalSettings { Radius = 100, VisibleOnly = true };
+        var limits = new ServerLimits { MaxRadius = 100 };
+        for (var i = 0; i < 6000; i++)
+        {
+            place.Now += 17;
+            place.NewStep();
+            place.OthersMicros = i % 4 == 0 ? 0 : 500;
+            var first = smash.BeginStep(players.Length);
+            for (var j = 0; j < players.Length; j++)
+            {
+                var player = players[(first + j) % players.Length];
+                if (i % 60 == 0) smash.Run(player, default, settings, limits);
+                else if (smash.Pending(player)) smash.Resume(player, default, settings, limits);
+            }
+            place.EndStep();
+        }
+        foreach (var player in players)
+            Assert.Equal(props.Count, props.Count(p => p.Looks.ContainsKey(player.Value)));
+        Assert.InRange(place.MostStepRays, 1, Smasher.MaxRaysPerStep);
+        Assert.True(place.MostStepMicros <= Smasher.RunBudgetMicros + rayMicros);
+    }
+
     [Fact]
     public void A_first_answer_that_used_up_the_step_is_kept_for_the_second_one_in_the_next()
     {

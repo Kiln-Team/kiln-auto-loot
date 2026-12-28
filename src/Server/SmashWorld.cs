@@ -41,7 +41,7 @@ internal interface ISmashWorld
     /// <summary>Queries.VoxelLineOfSight from the player's eye to the point <paramref name="toHeight"/> metres above the
     /// target's origin; where Kiln sees doors (0.2.22), a closed door on the line hides it.</summary>
     Sight LineOfSight(EntityId player, EntityId target, double toHeight);
-    /// <summary>Why the last <see cref="LineOfSight"/> that answered Unknown had no answer (the check's own reason:
+    /// <summary>Why the last <see cref="LineOfSight"/> that answered Unknown or Later had no answer (the check's own reason:
     /// NotLoaded, OutOfGrid, ...); null when not known.</summary>
     string? LastSightRefusal => null;
     /// <summary>Who placed the target (0.2.17): a player (the game's UsedItem component) or the world. Unknown when the
@@ -146,9 +146,8 @@ internal sealed class KilnSmashWorld(AltarZones? altars = null, Func<int>? disco
         }
         var r = Queries.VoxelLineOfSight(player, target, options);
         if (r is { Ok: true }) return r.Visible ? Sight.Visible : Sight.Hidden;
-        if (DoorSight.AskNextStep(r?.Reason)) return Sight.Later;
         LastSightRefusal = r?.Reason;
-        return Sight.Unknown;
+        return DoorSight.AskNextStep(r?.Reason) ? Sight.Later : Sight.Unknown;
     }
 
     public string? LastSightRefusal { get; private set; }

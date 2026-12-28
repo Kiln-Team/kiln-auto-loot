@@ -342,6 +342,8 @@ public static class Texts
         // the notices
         ["toggleOn"] = ("Auto loot on", "Auto-Loot an"),
         ["toggleOff"] = ("Auto loot off: take things with E", "Auto-Loot aus: Sachen mit E nehmen"),
+        ["offAtStart"] = ("Auto loot is off. {0} turns it on.", "Auto-Loot ist aus. {0} schaltet es ein."),
+        ["offAtStartNoKey"] = ("Auto loot is off. You turn it on in its window ({0}).", "Auto-Loot ist aus. Du schaltest es in seinem Fenster ein ({0})."),
         ["fullLine1"] = ("Your inventory is full, nothing more is picked up", "Dein Inventar ist voll, es kommt nichts mehr dazu"),
         ["fullLine2"] = ("Corpses and chests keep their loot until you make room.", "Leichen und Truhen behalten ihre Beute, bis du Platz schaffst."),
         ["leftBehindLine1"] = ("Skipped: {0}", "Ausgelassen: {0}"),

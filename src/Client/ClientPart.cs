@@ -28,6 +28,7 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
     private SalvagePanel? _salvage;
     private readonly Dictionary<string, (KeyBinding Binding, string Key)> _profileKeys = new();   // tick thread
     private readonly FocusNotes _focus = new();
+    private readonly OffNote _offNote = new();
     private readonly KeyDebounce _debounce = new(new WallClock());
     private int _bouncesSaid;
     private (ClientState State, uint ClientSession, uint ServerSession) _session;
@@ -413,6 +414,9 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
         var open = WindowSignal.WindowOpen(Ui.Screens.Available, screen.Kind, screen.Hud,
             Ui.MenuOpen || Ui.OpenScreens.Count > 0, _window?.IsOpen ?? false);
         _signal.Update(open, SendWindowState);
+        if (_offNote.Due(KClient.ClientWorldSession, _link.Info is { Enabled: true }, KClient.InGame && !open,
+                _link.Personal.Looting, !_link.IsFromServer("looting")))
+            Hud.Toast(OffNote.Text(ToggleKeyName, MenuKeyName, German), ToastKind.Info, NoticeText.OnceToastMs / 1000.0);
     }
 
     /// <summary>While a game window is open the server sends no accept and no loot-all while this is true. False = try again.</summary>

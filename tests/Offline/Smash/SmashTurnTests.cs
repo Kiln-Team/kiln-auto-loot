@@ -288,20 +288,21 @@ public sealed class SmashTurnTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(10)]
-    [InlineData(125)]
-    [InlineData(600)]
-    [InlineData(1100)]
-    public void Eight_players_share_one_budget_even_when_other_work_spends_three_steps_out_of_four(long rayMicros)
+    [InlineData(10, 8, 100)]
+    [InlineData(125, 8, 100)]
+    [InlineData(600, 8, 100)]
+    [InlineData(1100, 8, 100)]
+    [InlineData(600, 16, 50)]
+    public void Players_share_one_budget_even_when_other_work_spends_three_steps_out_of_four(long rayMicros, int count, int radius)
     {
         var place = new Place { Now = Place.Start, RayMicros = rayMicros };
         var smash = new Smasher(null!, place, () => place.Now, Table, () => place.Micros);
-        var players = Enumerable.Range(1, 8).Select(i => new EntityId((uint)i)).ToArray();
+        var players = Enumerable.Range(1, count).Select(i => new EntityId((uint)i)).ToArray();
         var props = HiddenProps(place, 40);
-        props.Add(place.Add(99)); // exercise the scheduler beyond the 50 m cap, without changing real settings
-        var settings = new PersonalSettings { Radius = 100, VisibleOnly = true };
-        var limits = new ServerLimits { MaxRadius = 100 };
-        for (var i = 0; i < 6000; i++)
+        props.Add(place.Add(radius - 1)); // exercise the scheduler beyond the 50 m cap, without changing real settings
+        var settings = new PersonalSettings { Radius = radius, VisibleOnly = true };
+        var limits = new ServerLimits { MaxRadius = radius };
+        for (var i = 0; i < count * 750; i++)
         {
             place.Now += 17;
             place.NewStep();

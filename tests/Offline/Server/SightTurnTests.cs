@@ -153,6 +153,27 @@ public sealed class SightTurnTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Scheduling_a_changing_list_does_not_allocate_per_target_once_warm()
+    {
+        var turns = new SightTurns();
+        void Scan(uint n)
+        {
+            turns.Begin();
+            turns.Step(n * 100);
+            for (uint i = 0; i < 512; i++)
+            {
+                var w = new SightTurns.Want(i % 8, n * 512 + i, null, false, i % 50);
+                if (turns.May(w, out _)) turns.Refused(w, stepSpent: true);
+            }
+        }
+        for (uint i = 0; i < 16; i++) Scan(i);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (uint i = 16; i < 80; i++) Scan(i);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, bytes);
+    }
+
+    [Fact]
     public void A_visible_pickup_behind_ten_hidden_ones_with_one_ray_a_step_is_taken()
     {
         // 0.2.39's shorter scans asked the first of the ten again each time its answer had run out; 0.2.38 needed two

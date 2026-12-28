@@ -122,7 +122,7 @@ Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zi
 
 ## Using it
 - **F8** opens the settings window (follows Kiln's UI scale in the game and translucent looks); **F9** turns auto loot
-  on and off; **F11** turns the gather focus on and off.
+  on and off; **F11** turns the gather focus on and off. When a world starts with auto loot off, a short note says so.
   Next profile has no key until you give it one. All keys can be changed in Kiln's Keys page.
 - Every change takes effect at once, except switching the whole mod off and on (that needs the world to start again).
   Window edits save straight away; quick F9 presses are written to disk once shortly after the last press (and when
@@ -183,7 +183,11 @@ loads there but misses most loose items) and a Kiln that knows that game build (
 Bombs and explosive arrows mine (0.2.27) works on the server's side and was tried on game server build 27094742
 with Kiln 0.2.0-dev.32.16. The blast templates and programs are read from that world's game data by name. Where
 the server's Kiln cannot follow the game's blasts, `kiln/logs/kiln.log` says so at the world's start (`blast mining:
-off in this world: ...`) and blasts give what the game gives.
+off in this world: ...`) and blasts give what the game gives. `waiting for the game's data` there is normal: the line
+that follows a moment later counts.
+
+For every player `kiln/logs/kiln.log` has a `state:` line with what is switched on (looting, smashing, stones, radius,
+profile, ...), at their first settings in a world and after a change.
 
 Loot Leveler and other mods that react to the game's pickups see the gear Auto Loot moves out of a chest or corpse
 (when your skip or only list, a quest item, the rarity rule or a bag rule leaves something there): the server's Kiln

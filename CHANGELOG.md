@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.40
+- **Boulders and barrels beside you should break within about a second again.** With "Only what I can see" on, a wide
+  radius and many hidden things around, 0.2.39 first went through all of them before it looked at what is next to you
+  again. In our tests that took 3 to 11 seconds on most PCs, and minutes where one look costs more than half a
+  millisecond. Now what is near you gets its look every second, and what is further away gets its turn in between.
+- **Loose things in plain view are picked up, however many hidden ones are nearer.** This fault is older than 0.2.39: a
+  twig behind enough hidden things was never looked at while you stood still. Now everything in reach gets its turn. A
+  server step still spends no more time on looking than before.
+- **Things that appear a moment late are no longer missed.** Something could lie there for good, or for up to 15
+  seconds, when its data came a moment after the thing itself. A chest whose arrival the game reports again and again
+  opens too.
+- **"Bombs and explosive arrows mine" should now work where it gave nothing.** On many PCs the mod asked for the game's
+  blast data a second too early and never again; `kiln.log` then said "blast templates or programs are missing". Now it
+  asks once the data is there.
+- **A short note when a world starts and Auto Loot is off,** with your key: "Auto loot is off. F9 turns it on."
+- **`kiln.log` has one line per player with what is switched on** (looting, smashing, stones, radius, profile and so
+  on), at the start and after a change. That makes it much easier to help you.
+- The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
+
 ## 0.2.39
 - **Much less work for the server.** Auto Loot used to look up the place of every single thing in the world ten times a
   second. Now it looks that often only at what is near a player or can move. What stands still far from everybody is

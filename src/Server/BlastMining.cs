@@ -182,15 +182,12 @@ internal sealed class BlastMining
     /// <summary>Pre: finish last Post's measurements, then snapshot up to eight newly spawned digs.</summary>
     public void Step()
     {
-        if (!_taking && _handles.Count > 0) _taking = Ready();
-        if (_started && _handles.Count == 0 && _looksLeft > 0 && --_untilLook <= 0)
+        if (_started && !_taking && _looksLeft > 0 && --_untilLook <= 0)
         {
             _untilLook = RetrySteps;
-            if (_kiln.Available && _kiln.Ready)
-            {
-                _looksLeft--;
-                Say(Look());
-            }
+            _looksLeft--;
+            if (_handles.Count > 0) _taking = Ready();
+            else if (_kiln.Available && _kiln.Ready) Say(Look());
         }
         _stepBuf.Clear();
         lock (_gate)
@@ -441,10 +438,9 @@ internal sealed class BlastMining
         Stop();
         _taken = _dug = _failed = _full = _faults = _unread = _items = _short = _seen = _matched = _conflicts = 0;
         _skip = ""; _materialsSaid = false;
-        _started = true;
-        _looksLeft = RetryLooks;
-        _untilLook = RetrySteps;
         if (!_kiln.Available) return _said = "blast mining: off in this world: native observation or game data is unavailable";
+        _started = true;
+        RestartRetries();
         if (!_hooked)
         {
             try { _kiln.OnReady(DataReady); _hooked = true; }
@@ -454,16 +450,24 @@ internal sealed class BlastMining
     }
 
     public const string WaitingLine = "blast mining: waiting for the game's data; vanilla digs are untouched";
-    /// <summary>With the data ready and still nothing found (a program the game registers later), so many more looks this
-    /// many server steps apart.</summary>
+    /// <summary>Fallback when a program or material table arrives late, or the ready callback is missing.
+    /// Each new load gets its own attempts, even when the callback arrives after the retries ended.</summary>
     public const int RetryLooks = 6, RetrySteps = 600;
     private bool _started, _hooked;
     private int _looksLeft, _untilLook;
     private string _said = "", _found = "";
 
+    private void RestartRetries()
+    {
+        _looksLeft = RetryLooks;
+        _untilLook = RetrySteps;
+    }
+
     private void DataReady()
     {
-        if (_started && _kiln.Available) Say(Look());
+        if (!_started || !_kiln.Available) return;
+        RestartRetries();   // even if the previous load used all its retries
+        Say(Look());
     }
 
     private void Say(string line)
@@ -504,8 +508,9 @@ internal sealed class BlastMining
                 _handles.Add(_kiln.Attach(0, "terraforming", NativeStage.After, OnAfterTerraforming));
                 _subscriptions.AddRange(_kiln.Follow(Edited, Built));
                 _found = found;
-                _taking = Ready();
             }
+            // The material table can arrive or change independently of the blast programs.
+            _taking = Ready();
             return $"blast mining: observing {catalog.Programs.Count} blast programs and {catalog.Spawners.Count} explosions; vanilla digs are untouched";
         }
         catch (Exception e) { Unwatch(); return $"blast mining: off in this world: {e.Message}"; }
@@ -612,7 +617,6 @@ internal sealed class KilnBlastWorld : IBlastWorld
     public string? MaterialsMissing()
     {
         if (!Capabilities.Is("kiln.build")) return Capabilities.Why("kiln.build");
-        if (_materials is { Available: true }) return null;
         try { _materials = Content.TryGetVoxelMaterials("en-us"); }
         catch (Exception e) { return e.Message; }
         return _materials is { Available: true } ? null : _materials?.Reason ?? "being read";

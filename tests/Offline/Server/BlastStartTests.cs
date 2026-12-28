@@ -14,7 +14,8 @@ public sealed class BlastStartTests
     private sealed class FakeKiln : IBlastKiln
     {
         private sealed class Handle(Action gone) : IDisposable { public void Dispose() => gone(); }
-        public bool Available { get; set; } = true;
+        public int AvailabilityChecks;
+        public bool Available { get { AvailabilityChecks++; return field; } set; } = true;
         public bool Ready { get; set; }
         public bool ProgramsThere = true;
         public float Radius = 2.5f;
@@ -45,7 +46,9 @@ public sealed class BlastStartTests
     {
         public CellBox BoxAround(WorldPosition at, double half) => default;
         public Voxel[]? Read(CellBox box) => null;
-        public string? MaterialsMissing() => null;
+        public int Checks;
+        public string? MaterialsMissing() { Checks++; return Missing; }
+        public string? Missing;
         public (uint Item, int CellsPerItem)? Yield(byte m) => null;
         public void Give(EntityId p, uint item, int count, Action<int> given) { }
         public bool Drop(uint item, int count, WorldPosition at) => true;
@@ -124,6 +127,20 @@ public sealed class BlastStartTests
     }
 
     [Fact]
+    public void A_reload_gets_its_own_bounded_retries_after_the_previous_programs_never_arrived()
+    {
+        _kiln.ProgramsThere = false;
+        _mining.Start();
+        _kiln.DataReady();
+        for (var i = 0; i < 10 * BlastMining.RetrySteps; i++) _mining.Step();
+        _kiln.DataReady(); // data packs reloaded, programs still registering
+        _kiln.ProgramsThere = true;
+        for (var i = 0; i < BlastMining.RetrySteps; i++) _mining.Step();
+        Assert.True(_mining.Taking);
+        Assert.Equal(All, _kiln.Open);
+    }
+
+    [Fact]
     public void After_the_world_nothing_is_followed_and_the_next_world_asks_again()
     {
         _mining.Start();
@@ -140,11 +157,29 @@ public sealed class BlastStartTests
     }
 
     [Fact]
+    public void An_unavailable_material_table_is_not_requested_every_step_forever()
+    {
+        _kiln.Ready = true;
+        var world = new FakeWorld { Missing = "not available" };
+        var mining = new BlastMining(_lines.Add, world, _kiln);
+        mining.Start();
+        for (var i = 0; i < 20 * BlastMining.RetrySteps; i++) mining.Step();
+        Assert.InRange(world.Checks, 1, 1 + BlastMining.RetryLooks);
+        Assert.False(mining.Taking);
+        world.Missing = null;
+        _kiln.DataReady();
+        Assert.True(mining.Taking);
+        Assert.Equal(All, _kiln.Attached);
+    }
+
+    [Fact]
     public void A_Kiln_that_cannot_follow_the_game_says_so_and_is_not_asked()
     {
         _kiln.Available = false;
         Assert.Contains("off in this world", _mining.Start());
+        var checks = _kiln.AvailabilityChecks;
         for (var i = 0; i < 2 * BlastMining.RetrySteps; i++) _mining.Step();
+        Assert.Equal(checks, _kiln.AvailabilityChecks);
         Assert.Equal(0, _kiln.Looks);
         Assert.Empty(_lines);
     }

@@ -107,6 +107,7 @@ internal sealed class LootLoop
     private readonly List<(PlayerLoot P, GamePlayer Gp, EntityId E, bool Spot, bool FallenReady)> _work = [];
     private int _workAt, _workSightRetries;
     private bool _retrySightNextStep;
+    private readonly SightTurns _sightTurns = new();   // who asks first while a scan's rays do not reach everybody
     private bool _scanOpen;
     private bool _prepActive;
     private PrepStage _prepStage;
@@ -485,6 +486,7 @@ internal sealed class LootLoop
     {
         _guard.Clear();
         _players.Clear();
+        _sightTurns.Reset();
         _templates.Clear();
         _judged.Clear();
         _critters.Reset();
@@ -638,6 +640,7 @@ internal sealed class LootLoop
         _work.Clear();
         _workAt = _workSightRetries = 0;
         _budget = MaxInjectsPerScan;
+        _sightTurns.Begin();
         _fallen.Forget(now);
         Counters.Scans++;
         if (_near is { Scan: 0 } near) near.Scan = _scanNumber;
@@ -910,6 +913,7 @@ internal sealed class LootLoop
         _scanSteps++;
         _stepEnd = budget == long.MaxValue ? long.MaxValue : stepStart + budget;
         _index.Step();
+        _sightTurns.Step(_clock.NowMs);
         _calls.BeginStep();
         var t0 = _micros();
         _livePlayers = _game.Players();
@@ -2191,14 +2195,23 @@ internal sealed class LootLoop
             return CheckBodySamples(p, gp, e, key, targetAt, now, pendingUntil, trace, nextSample, rays);
         }
         p.PendingSight.Remove(key);
+        // c: the last answer, which has run out
+        var want = new SightTurns.Want(p.Entity.Value, key, c.Until > 0 ? c.Until - SightCacheMs : null, c.Visible, gp.Position.DistanceTo(targetAt));
+        if (!_sightTurns.May(want, out var nextStep))
+        {
+            _retrySightNextStep = nextStep || (bodyCorpse && _sightTurns.StepSpent);
+            ProbeTrace.Note(e, "sight: no ray left for it in this scan; asked in a later one");
+            return false;
+        }
         var primary = _game.LineOfSight(gp.Entity, e, corpse: bodyCorpse);
         trace = new SightTrace(gp.Position, targetAt, primary);
         trace.Note(e);
+        if (primary.State != Sight.Later) _sightTurns.Answered(want);
         switch (primary.State)
         {
             case Sight.Later:
                 if (primary.Reason == DoorSight.IndexUnavailable) Counters.SightDoorWait++;
-                _retrySightNextStep = bodyCorpse;
+                _retrySightNextStep = _sightTurns.Refused(want, stepSpent: primary.Reason != DoorSight.IndexUnavailable) || bodyCorpse;
                 return false;
             case Sight.Hidden when bodyCorpse && primary.Obstruction is not null:
                 _sightUnknownUntil = 0;

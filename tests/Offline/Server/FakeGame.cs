@@ -60,6 +60,8 @@ internal sealed class FakeGame : IGame
     public bool SightOn = true;
     public int SightCalls, PrimarySightCalls, BodySightCalls, UpperSightCalls, ActualSightRays;
     public int RaysLeft = int.MaxValue;
+    /// <summary>Told of each line-of-sight ray the game let in.</summary>
+    public Action<EntityId>? Looked;
     /// <summary>What one line-of-sight call costs on the work clock (microseconds).</summary>
     public long SightCostMicros;
     public readonly Dictionary<string, int> FindCalls = new();
@@ -269,6 +271,7 @@ internal sealed class FakeGame : IGame
         if (RaysLeft <= 0) return new(Sight.Later, Reason: "BudgetExceeded");
         RaysLeft--;
         Micros += SightCostMicros;
+        Looked?.Invoke(target);
         if (Entities.TryGetValue(target, out var k) && k.KilnSight is { } r)
         {
             var read = KilnGame.ReadSight(r, doors: true);

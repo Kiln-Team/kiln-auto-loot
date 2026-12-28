@@ -411,12 +411,15 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
             _link.ItemsChanged();
         }
         var screen = Ui.Screens.Current;
-        var open = WindowSignal.WindowOpen(Ui.Screens.Available, screen.Kind, screen.Hud,
+        var screensKnown = Ui.Screens.Available;
+        var open = WindowSignal.WindowOpen(screensKnown, screen.Kind, screen.Hud,
             Ui.MenuOpen || Ui.OpenScreens.Count > 0, _window?.IsOpen ?? false);
         _signal.Update(open, SendWindowState);
-        if (_offNote.Due(KClient.ClientWorldSession, _link.Info is { Enabled: true }, KClient.InGame && !open,
-                _link.Personal.Looting, !_link.IsFromServer("looting")))
-            Hud.Toast(OffNote.Text(ToggleKeyName, MenuKeyName, German), ToastKind.Info, NoticeText.OnceToastMs / 1000.0);
+        if (screensKnown && !open && KClient.InGame && _link.Info is { Enabled: true, Effective: { } effective } &&
+            _offNote.Due(KClient.ClientWorldSession, effective.Looting == _link.Personal.Looting, playing: true,
+                effective.Looting, !_link.IsFromServer("looting")) &&
+            OffNote.Text(ToggleKeyName, MenuKeyName, German) is { } note)
+            Hud.Toast(note, ToastKind.Info, NoticeText.OnceToastMs / 1000.0);
     }
 
     /// <summary>While a game window is open the server sends no accept and no loot-all while this is true. False = try again.</summary>

@@ -8,7 +8,6 @@ namespace KilnAutoLoot.Client;
 internal sealed class OffNote
 {
     private uint? _world;
-    private bool _done;
 
     /// <summary>Whether to show the note in this step.</summary>
     /// <param name="world">the client world's session: another one asks again.</param>
@@ -17,14 +16,16 @@ internal sealed class OffNote
     /// <param name="keyWorks">the player's own switch decides, not the server's settings.</param>
     public bool Due(uint world, bool serverAnswered, bool playing, bool looting, bool keyWorks)
     {
-        if (world != _world) (_world, _done) = (world, false);
-        if (_done || !serverAnswered || !playing) return false;
-        _done = true;
+        // Loading or reconnecting can briefly leave the client without a world. Only remember a playable one.
+        if (world == _world || !serverAnswered || !playing) return false;
+        _world = world;
         return !looting && keyWorks;
     }
 
     /// <summary>The note, with the key as the player has it; without a key, the way over the window.</summary>
-    public static string Text(string toggleKey, string menuKey, bool german) => NoticeText.Compose(ProfileKeys.Normalize(toggleKey) is { } key
-        ? Texts.Format("offAtStart", german, key)
-        : Texts.Format("offAtStartNoKey", german, menuKey));
+    public static string? Text(string toggleKey, string menuKey, bool german)
+    {
+        if (ProfileKeys.Normalize(toggleKey) is { } key) return NoticeText.Compose(Texts.Format("offAtStart", german, key));
+        return ProfileKeys.Normalize(menuKey) is { } menu ? NoticeText.Compose(Texts.Format("offAtStartNoKey", german, menu)) : null;
+    }
 }

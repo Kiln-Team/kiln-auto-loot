@@ -22,6 +22,22 @@ public class OffNoteTests
     }
 
     [Fact]
+    public void A_connection_gap_without_a_world_does_not_rearm_the_note()
+    {
+        Assert.True(Due());
+        Assert.False(Due(world: 0, answered: false, playing: false));
+        Assert.False(Due());
+        Assert.True(Due(world: 2));
+    }
+
+    [Fact]
+    public void With_both_keys_unbound_the_note_does_not_point_at_a_nonexistent_key()
+    {
+        foreach (var german in new[] { false, true })
+            Assert.Null(OffNote.Text("None", "None", german));
+    }
+
+    [Fact]
     public void Nobody_with_auto_loot_on_sees_it_also_not_later_in_that_world()
     {
         Assert.False(Due(looting: true));

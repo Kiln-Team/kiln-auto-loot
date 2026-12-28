@@ -288,12 +288,13 @@ public sealed class SmashTurnTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(10, 8, 100)]
-    [InlineData(125, 8, 100)]
-    [InlineData(600, 8, 100)]
-    [InlineData(1100, 8, 100)]
-    [InlineData(600, 16, 50)]
-    public void Players_share_one_budget_even_when_other_work_spends_three_steps_out_of_four(long rayMicros, int count, int radius)
+    [InlineData(10, 8, 100, 4)]
+    [InlineData(125, 8, 100, 4)]
+    [InlineData(600, 8, 100, 4)]
+    [InlineData(1100, 8, 100, 4)]
+    [InlineData(600, 16, 50, 4)]
+    [InlineData(600, 16, 50, 6)]
+    public void Players_share_one_budget_even_when_other_work_spends_most_steps(long rayMicros, int count, int radius, int availableEvery)
     {
         var place = new Place { Now = Place.Start, RayMicros = rayMicros };
         var smash = new Smasher(null!, place, () => place.Now, Table, () => place.Micros);
@@ -302,11 +303,11 @@ public sealed class SmashTurnTests(ITestOutputHelper output)
         props.Add(place.Add(radius - 1)); // exercise the scheduler beyond the 50 m cap, without changing real settings
         var settings = new PersonalSettings { Radius = radius, VisibleOnly = true };
         var limits = new ServerLimits { MaxRadius = radius };
-        for (var i = 0; i < count * 750; i++)
+        for (var i = 0; i < count * (availableEvery * 188); i++)
         {
             place.Now += 17;
             place.NewStep();
-            place.OthersMicros = i % 4 == 0 ? 0 : 500;
+            place.OthersMicros = i % availableEvery == 0 ? 0 : 500;
             var first = smash.BeginStep(players.Length);
             for (var j = 0; j < players.Length; j++)
             {

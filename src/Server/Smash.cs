@@ -173,6 +173,7 @@ internal sealed class Smash
     internal long StepMicros => _stepMicros;
     private int _stepRays, _turn;
     private bool _stepRefused;   // the game refused a ray in this step: it lets no other in before the next one
+    private bool _beganPair, _extraTurn;   // at most one extra turn to finish a split look
 
     internal RunWork LastRun { get; private set; }
 
@@ -410,11 +411,13 @@ internal sealed class Smash
         else
         {
             var (first, second) = passes.RestFirst ? (passes.Rest, passes.Near) : (passes.Near, passes.Rest);
-            var before = (_stepRays, first.Next, first.ScanAt);
+            var before = (Rays: _stepRays, first.Next, first.ScanAt);
             // When the older pass goes first, leave room for fresh nearby targets too.
             Slice(player, position, first, s, sw, table, now, filter, cutSkipped, shareHits: passes.RestFirst);
             var work = LastRun;
-            if (before != (_stepRays, first.Next, first.ScanAt)) passes.RestFirst = !passes.RestFirst;
+            // When only the first half of a look fit, let this pass finish it on the next available turn.
+            if (before != (_stepRays, first.Next, first.ScanAt) && !(_beganPair && before.Rays == 0))
+                passes.RestFirst = !passes.RestFirst;
             Slice(player, position, second, s, sw, table, now, filter, cutSkipped);
             LastRun = new RunWork(Math.Max(work.InReach, LastRun.InReach), work.Looked + LastRun.Looked, work.New + LastRun.New,
                 work.InspectMicros + LastRun.InspectMicros, Math.Max(work.SlowestInspect, LastRun.SlowestInspect), work.Stopped || LastRun.Stopped);
@@ -507,12 +510,20 @@ internal sealed class Smash
         // A turn in which the game refused even the first ray did not use anyone's share. Passing it on
         // can lock out the same player forever when other work spends the ray budget every other step.
         var retry = _stepRefused && _stepRays == 0;
+        // With many players a full rotation can outlast a half-look's 1.5 s. Give the next usable step
+        // to the player who just started it, once only (moving out of range must not monopolize turns).
+        if (!retry) _extraTurn = _beganPair && !_extraTurn;
+        _beganPair = false;
         _stepMicros = usedMicros > 0 ? usedMicros : 0;
         _stepRayMicros = 0;
         _stepRays = 0;
         _stepRefused = false;
-        if (players <= 0) return _turn = 0;
-        return _turn = (_turn + (retry ? 0 : 1)) % players;
+        if (players <= 0)
+        {
+            _extraTurn = false;
+            return _turn = 0;
+        }
+        return _turn = (_turn + (retry || _extraTurn ? 0 : 1)) % players;
     }
 
     /// <summary>The player has a pass that goes on in the next server step (call <see cref="Resume"/> then).</summary>
@@ -888,7 +899,11 @@ internal sealed class Smash
         if (body is Sight.Hidden or Sight.Unknown)
         {
             var above = Ray(player, t.Entity, AboveSightHeight);
-            if (above == Sight.Later && !half) _sight[key] = (now + SightCacheMs, t.Serial, t.Stamp, body, now, position, true);
+            if (above == Sight.Later && !half)
+            {
+                _sight[key] = (now + SightCacheMs, t.Serial, t.Stamp, body, now, position, true);
+                _beganPair = _stepRefused && _stepRays == 1;
+            }
             blockedTwice = body == Sight.Hidden && above == Sight.Hidden;
             answer = above switch
             {

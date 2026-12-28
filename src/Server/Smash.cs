@@ -652,6 +652,7 @@ internal sealed class Smash
                         var interval = Math.Clamp((long)(excess * 50.0), FarMinRecheckMs, FarMaxRecheckMs);
                         entry.NextReadMs = wasFar
                             ? now + interval
+                            : !exists && pass.ListGen > 1 ? now + CandidateIndex.FirstFarRecheck(e.Value, interval)
                             : now + 1 + (long)(((ulong)e.Value * 2654435761u) % (ulong)interval);
                         entry.WasFar = true;
                     }

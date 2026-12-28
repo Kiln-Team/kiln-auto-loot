@@ -47,6 +47,18 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     /// <summary>Distance-scaled far position recheck bounds for static entities.</summary>
     public const long FarMinRecheckMs = 1_000, FarMaxRecheckMs = 15_000;
     public const double FarMsPerMetre = 25.0;
+
+    /// <summary>What comes new onto a list and is first read far away is read again within this time: the place of a new
+    /// entity can come a moment after its id. (Not what is on a list's first Find: a whole world at once.)</summary>
+    public const long FirstFarRecheckMs = 2_000;
+
+    /// <summary>When that second read is due: in the second half of the time (not before the place had a chance to come),
+    /// spread by the id so not all fall into one scan.</summary>
+    public static long FirstFarRecheck(uint id, long interval)
+    {
+        var half = Math.Min(interval, FirstFarRecheckMs) / 2;
+        return half + (long)(id * 2654435761u % (ulong)half);
+    }
     public const long PruneEveryMs = 10_000;
     public const long PruneStaleMs = 15_000;
 
@@ -93,6 +105,7 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     private int _prepFarRemaining;
     private int _prepCheap;
     private bool _prepIsEnemy;
+    private bool _prepLater;   // the list was found before: what has no position yet came into the world since
     private long _scanNumber;
     private long _nowMs;
     private long _lastPruneMs;
@@ -220,6 +233,7 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
         _prepFound = found;
         _prepIndex = 0;
         _prepCheap = 0;
+        _prepLater = found.HasIds;
         _prepIsEnemy = string.Equals(component, LootLoop.EnemyComponent, StringComparison.Ordinal);
 
         if (!needFind)
@@ -406,6 +420,7 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
                 var interval = Math.Clamp((long)(minExcess * FarMsPerMetre), FarMinRecheckMs, FarMaxRecheckMs);
                 entry.NextReadMs = wasFar
                     ? _nowMs + interval
+                    : !exists && _prepLater ? _nowMs + FirstFarRecheck(id.Value, interval)
                     : _nowMs + 1 + (long)(((ulong)id.Value * 2654435761u) % (ulong)interval);
                 entry.WasFar = !entry.Mobile;
                 isNearBand = entry.Mobile;

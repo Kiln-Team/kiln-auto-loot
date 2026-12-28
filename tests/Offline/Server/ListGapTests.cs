@@ -128,6 +128,24 @@ public sealed class ListGapTests
         Assert.InRange(rig.Game.FindCalls[LootLoop.InventoryComponent] - before, 2, 3);
     }
 
+    [Fact]
+    public void A_new_pickup_first_read_far_away_is_taken_soon_after_it_is_in_its_place()
+    {
+        var rig = Rig();
+        rig.ScanFor(5_000);
+        var all = new List<FakeEntity>();
+        for (var i = 0; i < 24; i++)
+        {
+            var e = rig.Game.Add(LoopRig.Twig, 3_000, [], pickupItem: 0);
+            rig.Loop.NotifyEntityChanged(e.Id);
+            all.Add(e);
+        }
+        rig.ScanFor(300);
+        foreach (var e in all) e.Position = new WorldPosition(2, 0, 0);
+        var took = Until(rig, () => all.All(e => rig.Game.Loots.Any(l => l.Host == e.Id)), 20_000);
+        Assert.InRange(took, 0, 2_500);
+    }
+
     // ---------------------------------------------------------------- smashing
 
     private static readonly Guid Stone = new("22222222-0000-0000-0000-000000000002");
@@ -239,6 +257,18 @@ public sealed class ListGapTests
         _world.Props[e].At = new WorldPosition(2, 0, 0);
         _world.Count++;
         Assert.Equal(1_000, HitAfter(e, 60_000));
+    }
+
+    [Fact]
+    public void New_stones_first_read_far_away_are_hit_soon_after_they_are_in_their_place()
+    {
+        Pass(A);
+        var all = Enumerable.Range(1, 8).Select(i => Add((uint)i * 7, x: 3_000)).ToList();
+        foreach (var e in all) _smash.InvalidateEntity(e);
+        _now += 1_000; Pass(A);
+        foreach (var e in all) _world.Props[e].At = new WorldPosition(2, 0, 0);
+        for (var i = 0; i < 5; i++) { _now += 1_000; Pass(A); }   // read again within 2 s, four hits a second
+        Assert.Equal(8, _world.Hits.Count);
     }
 
     [Fact]

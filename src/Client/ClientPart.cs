@@ -29,6 +29,7 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
     private readonly Dictionary<string, (KeyBinding Binding, string Key)> _profileKeys = new();   // tick thread
     private readonly FocusNotes _focus = new();
     private readonly OffNote _offNote = new();
+    private volatile bool _biggerStacks;   // a note that waits until the player can see it
     private readonly KeyDebounce _debounce = new(new WallClock());
     private int _bouncesSaid;
     private (ClientState State, uint ClientSession, uint ServerSession) _session;
@@ -327,6 +328,11 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
         var german = German;
         if (NoticeMsg.SmashNoticeOf(m) is { } smash)
         {
+            if (smash == SmashNotice.BiggerStacks)
+            {
+                _biggerStacks = true;   // comes right after the join, often behind the loading screen
+                return;
+            }
             // once ever per notice (seen-notices.json); the server sends it once per world session
             if (_seenNotices?.TakeFirst(smash) == true)
                 Hud.Toast(NoticeText.ForSmash(smash, MenuKeyName, german), ToastKind.Info, NoticeText.OnceToastMs / 1000.0);
@@ -415,6 +421,12 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
         var open = WindowSignal.WindowOpen(screensKnown, screen.Kind, screen.Hud,
             Ui.MenuOpen || Ui.OpenScreens.Count > 0, _window?.IsOpen ?? false);
         _signal.Update(open, SendWindowState);
+        if (_biggerStacks && !open && KClient.InGame)
+        {
+            _biggerStacks = false;
+            Hud.Toast(NoticeText.BiggerStacks(InstallDefaults.Earlier.MaxStack, KClient.IsHosting, MenuKeyName, German),
+                ToastKind.Info, NoticeText.OnceToastMs / 1000.0);
+        }
         if (screensKnown && !open && KClient.InGame && _link.Info is { Enabled: true, Effective: { } effective } &&
             _offNote.Due(KClient.ClientWorldSession, effective.Looting == _link.Personal.Looting, playing: true,
                 effective.Looting, !_link.IsFromServer("looting")) &&

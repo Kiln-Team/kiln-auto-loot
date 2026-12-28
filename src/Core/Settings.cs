@@ -113,6 +113,8 @@ public sealed class ServerSettings
     [Comment("Kiln Auto Loot on or off for this world. Takes effect when the world starts again.")] public bool Enabled { get; set; } = true;
     [Comment("Largest stack of a stackable item, up to 65535. 0 = the game's own sizes. New installs since 0.2.40 start at 0, older ones at 9999. If the mod is removed or this is lowered, the game cuts bigger stacks down when it loads them."), Range(0, 65535)]
     public int MaxStack { get; set; } = InstallDefaults.Current.MaxStack;
+    [Comment("Whether maxStack was chosen (Kiln Auto Loot keeps it up to date; leave it as it is). false = nobody has set it: the game then cuts no stack, and if this world already has stacks bigger than the game's own, maxStack becomes 9999.")]
+    public bool MaxStackSet { get; set; } = InstallDefaults.Current.MaxStack != 0;
     [Comment("Cheat: crafting any backpack gives the top one, each ingredient costing just one.")] public bool BackpackCheat { get; set; }
     [Comment("Write the mod's counters to its log every 5 seconds.")] public bool CounterLog { get; set; }
 

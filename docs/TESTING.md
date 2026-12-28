@@ -228,6 +228,10 @@ Debug-level and can be per attempt when Debug/Trace logging is enabled; the norm
 - [ ] 0.2.40: a new install (no `kiln-auto-loot*` in the config folder, no `data/kiln-auto-loot`) hosts with `maxStack=0`
       and the game's own stacks, also at the second start; kiln.log says `defaults: a new install since 0.2.40`. An update
       from 0.2.39 with untouched settings keeps `maxStack=9999` and F9 (`defaults: Kiln Auto Loot was here before 0.2.40`).
+- [ ] 0.2.40: a world with a stack above the game's size (a backpack, a chest) on a new install without the mod's old files:
+      kiln.log says `stack guard on` before the world is up; after the login the stack is whole; within 5 seconds (the
+      chest: once opened) `stacks: this world already has bigger ones`, `maxStack=9999` on the World tab and one note for
+      the host or an admin. Set 0 there: it stays 0, also after a restart.
 - [ ] Stack size 9999: wood and stone stack to 9999; 0 brings back the game's sizes; the number field and the
       -/+ buttons work.
 - [ ] Backpack cheat on: every backpack recipe gives the best backpack for 1 of each ingredient; off restores them.

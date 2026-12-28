@@ -15,8 +15,12 @@ namespace KilnAutoLoot.Server;
 
 internal static class WorldData
 {
-    private static readonly WorldContentLayer Layer =
-        new(new KilnWorldContent(), text => KilnLog.Info(text), text => KilnLog.Warn(text));
+    private static WorldContentLayer Layer = On(new KilnWorldContent());
+
+    private static WorldContentLayer On(IWorldContent content) => new(content, text => KilnLog.Info(text), text => KilnLog.Warn(text));
+
+    /// <summary>For the offline tests: another content than Kiln's.</summary>
+    internal static void Use(IWorldContent content) => Layer = On(content);
 
     /// <summary>The stack size this mod's content layer applies now (0 = none: the game's own sizes, also while
     /// kiln.content is not there or has not applied it yet). Tick thread.</summary>
@@ -28,6 +32,17 @@ internal static class WorldData
 
     /// <summary>At ServerStoppingEvent.</summary>
     public static void Reset() => Layer.Reset();
+
+    /// <summary>Runs <paramref name="handler"/> at every world load once the game's data is in: before the save is read and
+    /// before anybody can join. Not at all without kiln.content. From OnLoad.</summary>
+    public static void BeforeSave(Action handler) => Layer.BeforeSave(handler);
+
+    /// <summary>The game cuts no stack down to its item's size from now on, until the process ends (Kiln's stack guard).
+    /// False: Kiln cannot do that here.</summary>
+    public static bool KeepStacks() => Layer.KeepStacks();
+
+    /// <summary>See <see cref="IWorldContent.StackSize"/>.</summary>
+    public static int StackSize(uint item) => Layer.StackSize(item);
 }
 
 /// <summary>What <see cref="WorldContentLayer"/> needs of kiln.content: <see cref="KilnWorldContent"/> in the game, a fake
@@ -37,6 +52,13 @@ internal interface IWorldContent
     bool Available { get; }
     bool Ready { get; }
     bool StackGuard { get; }
+
+    /// <summary>Turns the stack guard on; false when this Kiln cannot on this game build.</summary>
+    bool KeepStacks();
+
+    /// <summary>The largest stack of an item while this mod raises none: the game's own size, or another mod's where that
+    /// is larger. 0 = not known.</summary>
+    int StackSize(uint item);
 
     /// <summary>Runs <paramref name="handler"/>, as this mod, after every content application (world load, pack reload,
     /// this mod loaded again), and at the next step when content is ready already.</summary>
@@ -82,6 +104,12 @@ internal sealed class WorldContentLayer(IWorldContent content, Action<string> in
             warn("kiln-auto-loot: kiln.content is not available: stack size and backpack recipes stay the game's own");
             return;
         }
+        if (StackChoice.Open(s) && !content.KeepStacks())
+        {
+            // no guard on this game build: bigger stacks this world may have are safe only under the old size
+            _wanted = new Wanted(InstallDefaults.Earlier.MaxStack, s.BackpackCheat);
+            warn($"kiln-auto-loot: Kiln cannot keep the game from cutting stacks here: stack size {InstallDefaults.Earlier.MaxStack} in this world until you set one");
+        }
         if (!_hooked)
         {
             _hooked = true;
@@ -92,6 +120,21 @@ internal sealed class WorldContentLayer(IWorldContent content, Action<string> in
         }
         if (content.Ready) ApplyNow();
     }
+
+    public void BeforeSave(Action handler)
+    {
+        if (!content.Available) return;
+        try { content.OnReady(handler); }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+        {
+            // Apply asks for the stack guard again when the world starts, still before a player logs in
+            warn($"kiln-auto-loot: big stacks are kept whole only from the world's start: {e.Message}");
+        }
+    }
+
+    public bool KeepStacks() => content.Available && content.KeepStacks();
+
+    public int StackSize(uint item) => content.Available ? content.StackSize(item) : 0;
 
     /// <summary>See <see cref="WorldData.Reset"/>.</summary>
     public void Reset()
@@ -156,6 +199,18 @@ internal sealed class KilnWorldContent : IWorldContent
     public bool Available => Content.Available;
     public bool Ready => Content.Ready;
     public bool StackGuard => Content.StackGuard;
+
+    public bool KeepStacks()
+    {
+        if (Content.StackGuard) return true;
+        try { Content.StackGuard = true; }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException) { }
+        return Content.StackGuard;
+    }
+
+    public int StackSize(uint item) => Content.Ready && Content.Items.Get(item) is { } i
+        ? Math.Max((int)i.Original(WorldDataRules.MaxStackField).Integer, i.MaxStack)
+        : 0;
 
     public void OnReady(Action handler) => Content.OnReady(_ => handler());
 

@@ -48,8 +48,8 @@ internal static class SettingCatalog
     /// <summary>Settings kept out of the window: they live only in the files. What a salvage rule does is one of them
     /// while automatic salvage is off (Core.AutoSalvage, off in 0.2.21): every rule only marks, so there is no choice.</summary>
     public static readonly IReadOnlyList<string> FileOnly = Core.AutoSalvage.On
-        ? ["language", "counterLog", "settingsVersion"]
-        : ["language", "counterLog", "settingsVersion", "salvageRuleAction"];
+        ? ["language", "counterLog", "settingsVersion", "maxStackSet"]
+        : ["language", "counterLog", "settingsVersion", "maxStackSet", "salvageRuleAction"];
 
     /// <summary>The salvage rules' group: what a rule does only while automatic salvage can run.</summary>
     private static SettingSpec[] SalvageRuleSettings()

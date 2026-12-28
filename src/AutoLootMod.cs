@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Kiln Auto Loot: automatic looting, done on the server.
 // The server world (a dedicated server, or the game while it hosts) loots for every player: Server/LootServer.
-// The player's game shows the F8 window, takes the F9 key and shows the notices: Client/ClientPart.
+// The player's game shows the F8 window, takes the auto loot key and shows the notices: Client/ClientPart.
 using Kiln;
 
 namespace KilnAutoLoot;

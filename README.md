@@ -62,6 +62,7 @@ notes run in each player's game.
   Pawz for the idea.
 - **Bigger stacks** (off on new installs since 0.2.40): every stackable item up to the size you set on the **World** page
   (at most 65535, 0 = the game's own sizes). Installs from before 0.2.40 keep what they had, 9999 if nobody changed it.
+  A new install that meets bigger stacks turns them on by itself (see **Stacks** under Good to know).
 - **Pauses** while a game window is open (a chest, crafting, a dialogue, the inventory, the map, the pause menu), and,
   if you switch it on, while an enemy is near.
 - **E is yours**: whatever the switches say, anything you press or hold E on is taken as in the game without the mod.
@@ -149,9 +150,12 @@ Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zi
   A player who leaves or crashes in the moment between an item's take and its runes may, on a server, come back with
   both (the character file and the world are saved apart); the item is never lost.
 - **Stacks**: if you remove the mod or lower the stack size, the game cuts every stack above its own size back the next
-  time it handles it, and the rest is lost. Split big stacks first. The same happens when you copy a world with big
-  stacks to a new server or PC, as a new install starts with the game's own sizes: take `kiln-auto-loot-server.json`
-  along, or set the stack size there before you load the world.
+  time it handles it, and the rest is lost. Split big stacks first.
+  On a new install (0.2.40 or newer) the game should cut nothing as long as nobody has set a stack size, so you can bring
+  a world with big stacks to a new server or PC. When the mod sees a stack above the game's size, in a player's backpack
+  or in a chest somebody opens, it sets the stack size to 9999. That also happens when a player brings one from another
+  server. `kiln.log` says so, and the host, or an admin who has the mod too, should see a short note. A size you set
+  yourself always stays, also 0.
 - **Felled trees** may not grow back. Try tree felling in a test world, or back up your save.
 - **Trees with skipped items: Cut down** (new in 0.2.25, off by default) changes more than trees: while you have it,
   anything on your skip list (or, with Only or the gather focus, anything you don't take) stays on the ground instead

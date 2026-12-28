@@ -32,9 +32,20 @@ internal sealed class FakeWorldContent : IWorldContent
     // still applies; an id the registry does not hold is a warning ("matches nothing")
     public uint? Refuse { get; set; }
     public uint? Missing { get; set; }
+    public bool CanKeepStacks = true;
+
+    public bool KeepStacks() => StackGuard |= CanKeepStacks;
+
+    public int StackSize(uint item) => Table.Find(i => i.Id == item) is { } i ? Math.Max(i.Original, i.Effective) : 0;
+
     public int Reverts, Backpacks, ItemReads, ReadPasses, LastApplied;
 
-    public void OnReady(Action handler) => Handler = handler;
+    public void OnReady(Action handler) => _handlers.Add(Handler = handler);
+
+    private readonly List<Action> _handlers = [];
+
+    /// <summary>Every handler, in order: a world load.</summary>
+    public void FireAll() => _handlers.ForEach(h => h());
 
     /// <summary>kiln.content's ready callback: world load, a pack reload, the mod's packs applied again.</summary>
     public void FireReady() => Handler!();

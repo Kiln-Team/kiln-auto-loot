@@ -271,6 +271,9 @@ public static class Texts
         new("settingsVersion", "file", "Settings version", "Version der Einstellungen",
             "Which defaults these settings started from. Kiln Auto Loot keeps it up to date; leave it as it is.",
             "Von welchen Standardwerten diese Einstellungen ausgingen. Kiln Auto Loot hält das aktuell; bitte so lassen."),
+        new("maxStackSet", "file", "Stack size chosen", "Stapelgröße gewählt",
+            "Whether somebody set the stack size. Until then the game cuts no stack, and a world that already has bigger stacks gets 9999. Kiln Auto Loot keeps it up to date; leave it as it is.",
+            "Ob jemand die Stapelgröße eingestellt hat. Bis dahin kürzt das Spiel keinen Stapel, und eine Welt, in der es schon größere Stapel gibt, bekommt 9999. Kiln Auto Loot hält das aktuell; bitte so lassen."),
     };
 
     private static readonly Dictionary<string, SettingText> BySetting = Settings.ToDictionary(t => t.Key, StringComparer.Ordinal);
@@ -386,6 +389,13 @@ public static class Texts
         ["playerBuiltLine1"] = ("Furniture a player built stays.", "Von Spielern gebaute Möbel bleiben stehen."),
         ["playerBuiltLine2"] = ("Auto loot never smashes what players place, in a base or out in the world.",
             "Auto-Loot zertrümmert nie, was Spieler aufstellen, ob in einer Basis oder draußen."),
+        // a new install whose world has bigger stacks already (0.2.40): {0} the size set, then the way to change it
+        // ({0} the menu key, {1} the World page, {2} the setting's label), or the server's file for a dedicated server's admin
+        ["biggerStacksLine1"] = ("This world already has bigger stacks, so they stay on: up to {0}.",
+            "In dieser Welt gibt es schon größere Stapel, deshalb bleiben sie an: bis {0}."),
+        ["biggerStacksLine2"] = ("To change it: {0} > {1} > {2}", "Ändern: {0} > {1} > {2}"),
+        ["biggerStacksLine2Server"] = ("To change it: maxStack in the server's kiln-auto-loot-server.json",
+            "Ändern: maxStack in der kiln-auto-loot-server.json des Servers"),
         // the only list (the same editor as the skip list)
         ["onlyAddGroup"] = ("Take this group", "Diese Gruppe nehmen"),
         ["onlyRemoveGroup"] = ("Remove this group", "Gruppe entfernen"),

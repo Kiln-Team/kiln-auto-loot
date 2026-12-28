@@ -83,6 +83,9 @@ public enum SmashNotice : byte
     BuildablesOff = 1,
     /// <summary>A player built it (away from any base): never smashed.</summary>
     PlayerBuilt = 2,
+    /// <summary>No smash notice, but it travels the same way so older games show nothing (0.2.40): this world has stacks
+    /// bigger than the game's own, so a new install took the size older installs have. To the host or an admin.</summary>
+    BiggerStacks = 3,
 }
 
 /// <summary>Server to player's game: show a notice. ItemId names the item for LeftBehind. A smash notice (0.2.17) is a

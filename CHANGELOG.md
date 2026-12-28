@@ -13,6 +13,8 @@
   and leave out player names and custom profile names.
 - **New installs start with the game's own stack sizes.** Bigger stacks are off until you set a size on the
   World page. If you already have Auto Loot, your stacks stay as they are.
+- **Bigger stacks should survive a move to a new server or PC.** If a new install finds stacks above the game's size,
+  it sets the stack size to 9999 and tells the host or an admin. A size you set yourself always stays.
 - **New installs turn auto loot on and off with Ctrl+F8.** F9 also opens ShroudForge's menu by default.
   If you already have Auto Loot, your key stays as it is.
 - The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.

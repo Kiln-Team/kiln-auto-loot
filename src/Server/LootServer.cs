@@ -22,6 +22,7 @@ internal sealed class LootServer
         _smash = new Smash(data, new KilnSmashWorld(_altars, DiscoveryCount));
         _hold = new PickupHold(ReevaluatePickup, _altars.Contains);
         _state = new StateLines(KeyLine);
+        _stacks = new StackChoice(WorldData.StackSize, data.Items);
     }
 
     public Data Data { get; }
@@ -56,6 +57,11 @@ internal sealed class LootServer
     private readonly AltarZones _altars;
     private readonly Smash _smash;
     private readonly PickupHold _hold;                            // 0.2.25: "Trees with skipped items: Cut down"
+    private readonly StackChoice _stacks;                          // 0.2.40: a new install whose world has bigger stacks
+    private KilnGame? _game;
+    private bool _stackNote;                                       // the note about them still has to reach the host or an admin
+    private long _nextStackLook;
+    private const long StackLookMs = 5000;
     private readonly PullHold _pulls = new();                      // 0.2.30: and what it holds is not pulled either
     private readonly PullHold.IWorld _pullWorld = new KilnPullWorld();
     private IDisposable? _pullBinding;                              // the program, bound for one world
@@ -134,7 +140,9 @@ internal sealed class LootServer
         // a player opening a chest's screen: gear taken out of world loot by hand comes with no pickup note
         _subscriptions.Add(Events.On<InteractEvent>(e =>
         {
-            if (_enabled && e.ByPlayer && !e.Canceled && !e.Injected) Salvage(s => s.Opened(e.Guest, e.Host));
+            if (!_enabled || !e.ByPlayer || e.Canceled || e.Injected) return;
+            Salvage(s => s.Opened(e.Guest, e.Host));
+            LookForBiggerStacks(e.Host);
         }));
         // walk-over pickups (ItemPickingUpEvent) are subscribed lazily in SyncPickupHolds only while at least one player
         // uses "Trees with skipped items: Cut down" or salvage rules: keeping an idle subscription arms kiln.decisions'
@@ -153,6 +161,14 @@ internal sealed class LootServer
         AutoLootMod.Hub.ClientStateReceived += OnClientState;
         AutoLootMod.Hub.CommandReceived += OnCommand;
         if (_context is not null) { _context.Tick.Pre += OnTick; _context.Tick.Post += OnBlastPost; }
+        // 0.2.40, a new install: no stack of the world is cut while nobody has set a size (StackChoice). Before the save is
+        // read, as the game checks a player's stacks at the login, before a mod can read them
+        if (InstallDefaults.Current.MaxStack == 0)
+            WorldData.BeforeSave(() =>
+            {
+                if (IsServerWorld && RegisterConfig().Value is { Enabled: true } s && (s.MaxStack > 0 || StackChoice.Open(s)))
+                    WorldData.KeepStacks();
+            });
         if (IsServerWorld && Lifecycle.IsServerRunning) StartWorld("loaded while the server runs");
     }
 
@@ -281,6 +297,7 @@ internal sealed class LootServer
             var carry = ConfigCarryOver.Before(AutoLootMod.Id + "-server", "defaults");
             _config = Config.Register<ServerSettings>(ConfigKind.Server);
             ConfigCarryOver.After(_config, carry, line => AutoLootMod.ModContext?.Log.Info(line));
+            StackSizeChosen();   // written into the file while no server ran
         }
         if (!_subscribedConfig)
         {
@@ -288,6 +305,12 @@ internal sealed class LootServer
             _subscribedConfig = true;
         }
         return _config;
+    }
+
+    /// <summary>A size somebody set counts as theirs from then on, also when they go back to 0.</summary>
+    private void StackSizeChosen()
+    {
+        if (_config is { Value: { MaxStack: not 0, MaxStackSet: false } } file) file.Set("maxStackSet", true);
     }
 
     private void StartWorld(string why)
@@ -307,6 +330,7 @@ internal sealed class LootServer
         _clock.Advance(0);
         if (_context is not null) _diag ??= new DiagLog(Path.Combine(_context.DataDirectory, "kiln-auto-loot.log"));
         var game = new KilnGame(KeyLine, _altars, DiscoveryCount) { SightRays = SightRays };
+        _game = game;
         _loop = new LootLoop(game, _clock, Data, SendNotice, KeyLine) { CounterLine = text => _diag?.Write(text) };
         _loop.Configure(s);
         _nextCounterLine = _clock.NowMs + CounterLineMs;
@@ -412,6 +436,10 @@ internal sealed class LootServer
         if (_loop is not null) KeyLine($"world stops ({why}): {_loop.Counters.Summary()}");
         _loop?.Reset();
         _loop = null;
+        _game = null;
+        _stacks.Clear();
+        _stackNote = false;
+        _nextStackLook = 0;
         _limitsFor = null;
         _badJsonLogged.Clear();
         _sendInfoWarned.Clear();
@@ -419,6 +447,7 @@ internal sealed class LootServer
 
     private void OnConfigChanged(ConfigChangedEvent e)
     {
+        StackSizeChosen();   // in the main menu too
         if (!_running || _loop is null || _config is null) return;
         var s = _config.Value;
         _limitsFor = null;   // the limits may have changed in place: write their JSON again
@@ -492,6 +521,49 @@ internal sealed class LootServer
         _categories = null;
         _watchReady = null;
         _retryWatchMs = _afterDeathMs = 0;
+    }
+
+    // ---------------------------------------------------------------- a new install whose world has bigger stacks
+
+    /// <summary>What a player opens: big stacks mostly lie in chests.</summary>
+    private void LookForBiggerStacks(EntityId opened)
+    {
+        if (_config is null || !StackChoice.Open(_config.Value)) return;
+        foreach (var s in _game?.Slots(opened) ?? []) _stacks.Look(s.Item, s.Count);
+    }
+
+    /// <summary>Every 5 s while nobody has set a stack size: the players' backpacks and action bars. A stack above the
+    /// game's size sets the size older installs have. Nothing is lost until then, the game cuts nothing.</summary>
+    private void StackStep()
+    {
+        if (_config is null || (_stacks.Found is null && _clock.NowMs < _nextStackLook)) return;
+        _nextStackLook = _clock.NowMs + StackLookMs;
+        if (!_stackNote && !StackChoice.Open(_config.Value)) return;
+#pragma warning disable KILN121 // asked first
+        var players = Kiln.Players.Available ? Kiln.Players.All : [];
+#pragma warning restore KILN121
+        if (StackChoice.Open(_config.Value))
+        {
+            foreach (var player in players)
+                foreach (var s in _game?.Bag(player.Entity)?.Slots ?? [])
+                    if (s.Backpack || s.ActionBar) _stacks.Look(s.Item, s.Count);
+            if (_stacks.Found is { } b)
+            {
+                var name = Data.Items.TryGet(b.Item, out var row) ? ItemTable.DisplayOf(row, german: false) : $"item {b.Item}";
+                KeyLine($"stacks: this world already has bigger ones ({b.Count} {name}, the size here is {b.Size}): maxStack is now " +
+                        $"{InstallDefaults.Earlier.MaxStack}, as in installs from before 0.2.40");
+                _config.Set("maxStack", InstallDefaults.Earlier.MaxStack);   // OnConfigChanged applies it
+                _stackNote = true;
+            }
+        }
+        _stacks.Clear();
+        if (!_stackNote) return;
+        foreach (var player in players)
+        {
+            if (!IsHostPlayer(player.Entity) && !(player.IsAdmin && ChannelHub.HasMod(player.Entity))) continue;
+            SendNotice(player.Entity, NoticeMsg.ForSmash(SmashNotice.BiggerStacks));
+            _stackNote = false;
+        }
     }
 
     // ---------------------------------------------------------------- players and messages
@@ -642,6 +714,7 @@ internal sealed class LootServer
         {
             using var _ = _altars.PinStep();
             SyncPickupHolds();   // setting/filter changes must release refusals even if looting or smashing faults
+            StackStep();
             if (_looting) PullStep();   // before the step: a pickup tagged in the last one is released in the next
             // A long scan can use every tick. Give Smash first choice on the following tick, then
             // return priority to loot. Both paths charge the other for the time already used.

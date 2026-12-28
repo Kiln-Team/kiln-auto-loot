@@ -35,6 +35,14 @@ internal static class NoticeText
         _ => Compose(Texts.Get("playerBuiltLine1", german), Texts.Get("playerBuiltLine2", german)),
     };
 
+    /// <summary>The note for the host (with the way to the setting) or a dedicated server's admin (0.2.40): bigger stacks
+    /// stay on in a world that has them.</summary>
+    public static string BiggerStacks(int size, bool hosting, string menuKey, bool german) => Compose(
+        Texts.Format("biggerStacksLine1", german, size),
+        hosting && ProfileKeys.Normalize(menuKey) is { } key
+            ? Texts.Format("biggerStacksLine2", german, key, Texts.Section("world", german), Texts.Label("maxStack", german))
+            : Texts.Get("biggerStacksLine2Server", german));
+
     public static string Compose(string line1, string? line2 = null) =>
         string.IsNullOrEmpty(line2) ? $"{ModName}  {line1}" : $"{ModName}  {line1}\n{line2}";
 }

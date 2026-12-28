@@ -1085,7 +1085,7 @@ internal sealed class LootLoop
         }
         if (!p.Settings.Looting)
         {
-            ProbeTrace.Note(gp.Entity, "player: auto loot is off (F9)");
+            ProbeTrace.Note(gp.Entity, "player: auto loot is off");
             return false;
         }
         return true;

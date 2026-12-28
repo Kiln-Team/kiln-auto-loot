@@ -28,21 +28,53 @@ internal interface IBlastWorld
     Guid? TemplateOf(EntityId entity);
 }
 
+/// <summary>One attachment to a game native, and its state for the counter log.</summary>
+internal sealed record BlastWatch(IDisposable Handle, Func<string> State);
+
+/// <summary>What <see cref="BlastMining"/> needs of Kiln to look the game's blasts up and to follow them:
+/// <see cref="KilnBlasts"/> in the game, a fake in the offline tests. Tick thread, from mod code.</summary>
+internal interface IBlastKiln
+{
+    /// <summary>This Kiln can follow the game's natives and read its data.</summary>
+    bool Available { get; }
+
+    /// <summary>The game's data is read. Before that every template is missing.</summary>
+    bool Ready { get; }
+
+    /// <summary>Runs <paramref name="handler"/> whenever the data is ready: at a world's load, after a reload of the data
+    /// packs, and at the next step when it is ready already.</summary>
+    void OnReady(Action handler);
+
+    /// <summary>A blast template and its impact program by the template's name, or null.</summary>
+    (Guid Template, Guid Program)? Template(string name);
+
+    /// <summary>The program and the radius of a dig template. Throws when they cannot be told.</summary>
+    (uint Program, float Radius) Dig(string name);
+    uint IdOf(Guid program);
+
+    /// <summary>Observes one native. Throws with Kiln's reason when it refuses.</summary>
+    BlastWatch Attach(uint program, string native, NativeStage stage, NativeWrapHandler handler);
+
+    /// <summary>Told of every edit and build Kiln knows of.</summary>
+    IEnumerable<IDisposable> Follow(Action<CellBox> edited, Action<BuildEvent> built);
+}
+
 internal sealed class BlastMining
 {
     public const int MaxPending = 64, MaxStartsPerStep = 8, MaxEdits = 512, MaxWaitSteps = 4;
     private readonly IBlastWorld _world;
+    private readonly IBlastKiln _kiln;
     private readonly Action<string> _line;
     private readonly object _gate = new();
     private readonly List<Observation> _observations = [];
     private readonly List<Observation> _stepBuf = [];
     private readonly List<Observation> _afterBuf = [];
     private readonly List<Edit> _edits = [];
-    private readonly List<NativeAttachment> _handles = [];
-    private readonly List<EventSubscription> _subscriptions = [];
+    private readonly List<BlastWatch> _handles = [];
+    private readonly List<IDisposable> _subscriptions = [];
     private readonly Dictionary<(uint Player, BlastPlayerSession Session, byte Material), long> _carry = [];
-    private readonly Dictionary<uint, (uint Program, float Radius)> _templates = [];
-    private BlastCatalog? _catalog;
+    private volatile Dictionary<uint, (uint Program, float Radius)> _templates = [];
+    private volatile BlastCatalog? _catalog;
     private volatile uint[] _players = [];
     private volatile bool _taking;
     private bool _materialsSaid;
@@ -72,7 +104,13 @@ internal sealed class BlastMining
         public bool Finished;
     }
 
-    public BlastMining(Action<string> line, IBlastWorld? world = null) { _line = line; _world = world ?? new KilnBlastWorld(); }
+    public BlastMining(Action<string> line, IBlastWorld? world = null, IBlastKiln? kiln = null)
+    {
+        _line = line;
+        _world = world ?? new KilnBlastWorld();
+        _kiln = kiln ?? new KilnBlasts();
+    }
+
     public long Taken => Interlocked.Read(ref _taken);
     public long Dug => Interlocked.Read(ref _dug);
     public long Failed => Interlocked.Read(ref _failed);
@@ -145,6 +183,15 @@ internal sealed class BlastMining
     public void Step()
     {
         if (!_taking && _handles.Count > 0) _taking = Ready();
+        if (_started && _handles.Count == 0 && _looksLeft > 0 && --_untilLook <= 0)
+        {
+            _untilLook = RetrySteps;
+            if (_kiln.Available && _kiln.Ready)
+            {
+                _looksLeft--;
+                Say(Look());
+            }
+        }
         _stepBuf.Clear();
         lock (_gate)
         {
@@ -386,65 +433,107 @@ internal sealed class BlastMining
         Ran?.Invoke(o.Shot, null, removed, given);
     }
 
+    /// <summary>At the world's start (tick thread); what to say about it. Kiln may still be reading the game's data then:
+    /// on a player's PC it was ready a second later, and 0.2.27 to 0.2.39 never asked again. So the blasts are looked up
+    /// whenever Kiln says the data is ready: at a world's load and after a reload of the data packs.</summary>
     public string Start()
     {
         Stop();
         _taken = _dug = _failed = _full = _faults = _unread = _items = _short = _seen = _matched = _conflicts = 0;
         _skip = ""; _materialsSaid = false;
-        if (!Capabilities.Is("abilities.natives.attach") || !Capabilities.Is("kiln.gamedata"))
-            return "blast mining: off in this world: native observation or game data is unavailable";
+        _started = true;
+        _looksLeft = RetryLooks;
+        _untilLook = RetrySteps;
+        if (!_kiln.Available) return _said = "blast mining: off in this world: native observation or game data is unavailable";
+        if (!_hooked)
+        {
+            try { _kiln.OnReady(DataReady); _hooked = true; }
+            catch (Exception) { }   // Step asks now and then
+        }
+        return _said = _kiln.Ready ? Look() : WaitingLine;
+    }
+
+    public const string WaitingLine = "blast mining: waiting for the game's data; vanilla digs are untouched";
+    /// <summary>With the data ready and still nothing found (a program the game registers later), so many more looks this
+    /// many server steps apart.</summary>
+    public const int RetryLooks = 6, RetrySteps = 600;
+    private bool _started, _hooked;
+    private int _looksLeft, _untilLook;
+    private string _said = "", _found = "";
+
+    private void DataReady()
+    {
+        if (_started && _kiln.Available) Say(Look());
+    }
+
+    private void Say(string line)
+    {
+        if (line == _said) return;
+        _said = line;
+        _line(line);
+    }
+
+    /// <summary>Looks the game's blasts up and follows them. The same answer as before changes nothing.</summary>
+    private string Look()
+    {
         try
         {
-#pragma warning disable KILN121 // all failures leave the game untouched
-            _catalog = BlastCatalog.Resolve(name => Content.Templates.Get(name) is { } t ? (t.Guid, t.Get("Impact.program").Guid) : null);
-            if (_catalog is null) return "blast mining: off in this world: blast templates or programs are missing";
-            foreach (var (reference, t) in _catalog.Terraforms)
+            var catalog = BlastCatalog.Resolve(_kiln.Template);
+            if (catalog is null)
             {
-                var entry = Content.Templates.Get(t.Name)!;
-                var program = Abilities.Programs.IdOf(entry.Get("Impact.program").Guid);
-                var ranges = Abilities.Programs.Variables(program).Where(v => v.Type == BlastRules.FloatType && v.ConfigId != 0).ToArray();
-                if (ranges.Length != 1) throw new InvalidOperationException($"{t.Name}: no unique radius config");
-                var radius = (float)entry.GetNumber($"ImpactConfiguration.configValues.0x{ranges[0].ConfigId:x8}");
-                if (!ValidFootprint(default, radius) || radius > BlastRules.MaxRange) throw new InvalidOperationException($"{t.Name}: unsupported radius");
-                _templates.Add(reference, (program, radius));
+                Unwatch();
+                return "blast mining: off in this world: blast templates or programs are missing";
             }
-            foreach (var (program, _) in _catalog.Spawners)
-                Attach(Abilities.Programs.IdOf(program), "spawnEntity", NativeStage.After, OnSpawn);
-            // Every terraforming program, not just the five that earn loot. Pickaxes use a connected player argument.
-            Attach(0, "terraforming", NativeStage.Before, OnBeforeTerraforming);
-            Attach(0, "terraforming", NativeStage.After, OnAfterTerraforming);
-            _subscriptions.Add(Events.On<BuildEditingEvent>(e => Edited(e.Box)));
-            _subscriptions.Add(Events.On<BuildEvent>(Built));
-#pragma warning restore KILN121
-            _taking = Ready();
-            return $"blast mining: observing {_catalog.Programs.Count} blast programs and {_catalog.Spawners.Count} explosions; vanilla digs are untouched";
+            var templates = new Dictionary<uint, (uint Program, float Radius)>();
+            foreach (var (reference, t) in catalog.Terraforms)
+            {
+                var dig = _kiln.Dig(t.Name);
+                if (!ValidFootprint(default, dig.Radius) || dig.Radius > BlastRules.MaxRange) throw new InvalidOperationException($"{t.Name}: unsupported radius");
+                templates.Add(reference, dig);
+            }
+            var found = string.Join(' ', templates.Select(t => $"{t.Key}:{t.Value.Program}:{t.Value.Radius:R}").Concat(catalog.Spawners.Select(x => x.Program.ToString())));
+            if (_handles.Count == 0 || found != _found)
+            {
+                Unwatch();
+                _catalog = catalog;
+                _templates = templates;
+                foreach (var (program, _) in catalog.Spawners)
+                    _handles.Add(_kiln.Attach(_kiln.IdOf(program), "spawnEntity", NativeStage.After, OnSpawn));
+                // Every terraforming program, not just the five that earn loot. Pickaxes use a connected player argument.
+                _handles.Add(_kiln.Attach(0, "terraforming", NativeStage.Before, OnBeforeTerraforming));
+                _handles.Add(_kiln.Attach(0, "terraforming", NativeStage.After, OnAfterTerraforming));
+                _subscriptions.AddRange(_kiln.Follow(Edited, Built));
+                _found = found;
+                _taking = Ready();
+            }
+            return $"blast mining: observing {catalog.Programs.Count} blast programs and {catalog.Spawners.Count} explosions; vanilla digs are untouched";
         }
-        catch (Exception e) { Stop(); return $"blast mining: off in this world: {e.Message}"; }
+        catch (Exception e) { Unwatch(); return $"blast mining: off in this world: {e.Message}"; }
     }
 
-    private void Attach(uint program, string native, NativeStage stage, NativeWrapHandler handler)
+    /// <summary>Follows nothing any more; a blast on its way gives no extra loot. The players and what they have saved up
+    /// toward the next item stay.</summary>
+    private void Unwatch()
     {
-#pragma warning disable KILN121 // Start checks the capability; its catch disposes a partial setup
-        var result = Abilities.Natives.Attach(program, native, stage, handler, priority: int.MinValue);
-#pragma warning restore KILN121
-        if (!result.Ok || result.Handle is null) throw new InvalidOperationException($"{native} {stage}: {result.Reason}");
-        _handles.Add(result.Handle);
-    }
-
-    public void Stop()
-    {
-        _taking = false; _session++;
-        foreach (var h in _handles) { try { h.Dispose(); } catch (Exception) { } }
+        _taking = false;
+        foreach (var h in _handles) { try { h.Handle.Dispose(); } catch (Exception) { } }
         _handles.Clear();
         foreach (var s in _subscriptions) s.Dispose();
         _subscriptions.Clear();
         lock (_gate) { _observations.Clear(); _edits.Clear(); _sequence = _unknown = 0; }
-        _stepBuf.Clear();
-        _afterBuf.Clear();
-        _carry.Clear(); _templates.Clear(); _catalog = null; _players = [];
+        _templates = []; _catalog = null; _found = "";
     }
 
-    public string States() => _handles.Count == 0 ? "none" : string.Join(", ", _handles.GroupBy(h => h.State).Select(g => $"{g.Key.ToString().ToLowerInvariant()} {g.Count()}"));
+    public void Stop()
+    {
+        _started = false; _session++;
+        Unwatch();
+        _stepBuf.Clear();
+        _afterBuf.Clear();
+        _carry.Clear(); _players = [];
+    }
+
+    public string States() => _handles.Count == 0 ? "none" : string.Join(", ", _handles.GroupBy(h => h.State()).Select(g => $"{g.Key} {g.Count()}"));
     public static string EcsState() => Capabilities.Get("abilities.natives.ecs").State.ToString().ToLowerInvariant();
     private bool Ready()
     {
@@ -548,4 +637,37 @@ internal sealed class KilnBlastWorld : IBlastWorld
         }
         return true;
     }
+}
+
+internal sealed class KilnBlasts : IBlastKiln
+{
+#pragma warning disable KILN121 // BlastMining asks Available first and catches what is refused
+    public bool Available => Capabilities.Is("abilities.natives.attach") && Capabilities.Is("kiln.gamedata");
+    public bool Ready => Content.Ready;
+    public void OnReady(Action handler) => Content.OnReady(_ => handler());
+
+    public (Guid Template, Guid Program)? Template(string name) =>
+        Content.Templates.Get(name) is { } t ? (t.Guid, t.Get("Impact.program").Guid) : null;
+
+    public (uint Program, float Radius) Dig(string name)
+    {
+        var entry = Content.Templates.Get(name)!;
+        var program = Abilities.Programs.IdOf(entry.Get("Impact.program").Guid);
+        var ranges = Abilities.Programs.Variables(program).Where(v => v.Type == BlastRules.FloatType && v.ConfigId != 0).ToArray();
+        if (ranges.Length != 1) throw new InvalidOperationException($"{name}: no unique radius config");
+        return (program, (float)entry.GetNumber($"ImpactConfiguration.configValues.0x{ranges[0].ConfigId:x8}"));
+    }
+
+    public uint IdOf(Guid program) => Abilities.Programs.IdOf(program);
+
+    public BlastWatch Attach(uint program, string native, NativeStage stage, NativeWrapHandler handler)
+    {
+        var result = Abilities.Natives.Attach(program, native, stage, handler, priority: int.MinValue);
+        if (!result.Ok || result.Handle is not { } handle) throw new InvalidOperationException($"{native} {stage}: {result.Reason}");
+        return new BlastWatch(handle, () => handle.State.ToString().ToLowerInvariant());
+    }
+
+    public IEnumerable<IDisposable> Follow(Action<CellBox> edited, Action<BuildEvent> built) =>
+        [Events.On<BuildEditingEvent>(e => edited(e.Box)), Events.On<BuildEvent>(built)];
+#pragma warning restore KILN121
 }

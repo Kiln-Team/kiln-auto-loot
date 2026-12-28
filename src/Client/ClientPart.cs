@@ -63,7 +63,7 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
         _link.ProfilesChanged += SyncProfileKeys;
         _link.ProfileSwitched += ToastProfile;
 
-        // F8 and F9 by default, rebindable in Kiln's Keys page; both also act while the window has the input
+        // F8 and Ctrl+F8 (F9 on installs from before 0.2.40) by default, rebindable in Kiln's Keys page; both also act while the window has the input
         _menuKey = KeyBindings.Register(MenuKeyId, KeyNames.DefaultMenuKey, OnMenuKey, "Settings window", Category);
         _menuKey.WhileCapturing = true;
         _toggleKey = KeyBindings.Register(ToggleKeyId, KeyNames.DefaultAutoLootKey, OnToggleKey, "Auto loot on or off", Category);

@@ -60,7 +60,8 @@ notes run in each player's game.
   If another dig overlaps, or the ground cannot be checked, that blast gives no extra materials. This avoids counting
   the same ground twice. Hosts can switch it off for everyone (**Mining with blasts allowed**, World page). Thanks to
   Pawz for the idea.
-- **Bigger stacks**: every stackable item up to 9999 by default (at most 65535, 0 = the game's own sizes).
+- **Bigger stacks** (off on new installs since 0.2.40): every stackable item up to the size you set on the **World** page
+  (at most 65535, 0 = the game's own sizes). Installs from before 0.2.40 keep what they had, 9999 if nobody changed it.
 - **Pauses** while a game window is open (a chest, crafting, a dialogue, the inventory, the map, the pause menu), and,
   if you switch it on, while an enemy is near.
 - **E is yours**: whatever the switches say, anything you press or hold E on is taken as in the game without the mod.
@@ -121,16 +122,16 @@ Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zi
   a copy installed from the launcher's Nexus Mods catalog is checked there.
 
 ## Using it
-- **F8** opens the settings window (follows Kiln's UI scale in the game and translucent looks); **F9** turns auto loot
-  on and off. **F11** turns the gather focus on and off. Next profile has no key until you give it one.
-  All keys can be changed in Kiln's Keys page.
+- **F8** opens the settings window (follows Kiln's UI scale in the game and translucent looks); **Ctrl+F8**
+  turns auto loot on and off (**F9** if you had the mod before 0.2.40). **F11** turns the gather focus on and off. Next
+  profile has no key until you give it one. All keys can be changed in Kiln's Keys page.
 - If auto loot is off when you enter a world, a reminder should appear once you can play. It shows your toggle key
   or, if that key is unbound, the key for the settings window. It stays quiet if neither key is bound or the server
   controls that setting.
 - Every change takes effect at once, except switching the whole mod off and on (that needs the world to start again).
-  Window edits save straight away; quick F9 presses are written to disk once shortly after the last press (and when
-  the game closes) so rapid toggles do not stall slow disks. On a dedicated server, if the server's reply to your
-  settings is missed during a slow join, your game asks again every few seconds until it arrives (stopping after a few
+  Window edits save straight away; quick presses of the auto loot key are written to disk once shortly after the last
+  press (and when the game closes) so rapid toggles do not stall slow disks. On a dedicated server, if the server's
+  reply to your settings is missed during a slow join, your game asks again every few seconds until it arrives (stopping after a few
   tries with a line in `kiln.log`).
 - Inside Kiln's active config folder (your launcher profile's `config/` folder as above, or `kiln/config/` without a
   launcher profile): your own settings are in `kiln-auto-loot-client.json` (the active Auto Loot profile), the world's
@@ -148,7 +149,9 @@ Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zi
   A player who leaves or crashes in the moment between an item's take and its runes may, on a server, come back with
   both (the character file and the world are saved apart); the item is never lost.
 - **Stacks**: if you remove the mod or lower the stack size, the game cuts every stack above its own size back the next
-  time it handles it, and the rest is lost. Split big stacks first.
+  time it handles it, and the rest is lost. Split big stacks first. The same happens when you copy a world with big
+  stacks to a new server or PC, as a new install starts with the game's own sizes: take `kiln-auto-loot-server.json`
+  along, or set the stack size there before you load the world.
 - **Felled trees** may not grow back. Try tree felling in a test world, or back up your save.
 - **Trees with skipped items: Cut down** (new in 0.2.25, off by default) changes more than trees: while you have it,
   anything on your skip list (or, with Only or the gather focus, anything you don't take) stays on the ground instead

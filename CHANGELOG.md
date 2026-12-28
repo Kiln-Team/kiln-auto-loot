@@ -11,6 +11,10 @@
   It stays quiet if the server controls that setting or both the toggle and settings keys are unbound.
 - The server's `kiln.log` now shows which settings are in effect for each player. These lines use local numbers
   and leave out player names and custom profile names.
+- **New installs start with the game's own stack sizes.** Bigger stacks are off until you set a size on the
+  World page. If you already have Auto Loot, your stacks stay as they are.
+- **New installs turn auto loot on and off with Ctrl+F8.** F9 also opens ShroudForge's menu by default.
+  If you already have Auto Loot, your key stays as it is.
 - The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
 
 ## 0.2.39

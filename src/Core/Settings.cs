@@ -15,7 +15,7 @@ namespace KilnAutoLoot.Core;
 public sealed class PersonalSettings
 {
     // Looting
-    [Comment("Pick things up by walking past them (F9). false = only what you take yourself with E, and nothing is smashed.")] public bool Looting { get; set; } = true;
+    [Comment("Pick things up by walking past them (the auto loot key switches it). false = only what you take yourself with E, and nothing is smashed.")] public bool Looting { get; set; } = true;
     [Comment("Loot corpses only: empty defeated enemies and take what they drop (bosses as bosses says, elites as elites says); nothing else is picked up, harvested, opened, smashed or cut down. The other switches keep their values and count again when this is false.")]
     public bool CorpsesOnly { get; set; }
     [Comment("How far around you the mod reaches, in meters (also how far smashing reaches)."), Range(1, 50)] public float Radius { get; set; } = 15f;
@@ -111,8 +111,8 @@ public sealed class ServerSettings
     // read once when a world starts (LootServer keeps that value for the world), not marked RequiresRestart: Kiln would keep
     // the old value until the mod loads again, and the mod stays loaded from one hosted world to the next
     [Comment("Kiln Auto Loot on or off for this world. Takes effect when the world starts again.")] public bool Enabled { get; set; } = true;
-    [Comment("Largest stack of a stackable item, up to 65535. 0 = the game's own sizes. If the mod is removed or this is lowered, the game cuts bigger stacks down when it loads them."), Range(0, 65535)]
-    public int MaxStack { get; set; } = 9999;
+    [Comment("Largest stack of a stackable item, up to 65535. 0 = the game's own sizes. New installs since 0.2.40 start at 0, older ones at 9999. If the mod is removed or this is lowered, the game cuts bigger stacks down when it loads them."), Range(0, 65535)]
+    public int MaxStack { get; set; } = InstallDefaults.Current.MaxStack;
     [Comment("Cheat: crafting any backpack gives the top one, each ingredient costing just one.")] public bool BackpackCheat { get; set; }
     [Comment("Write the mod's counters to its log every 5 seconds.")] public bool CounterLog { get; set; }
 

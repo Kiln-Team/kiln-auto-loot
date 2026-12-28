@@ -255,6 +255,23 @@ public sealed class SmashTurnTests(ITestOutputHelper output)
         Assert.True(worst <= 1_150, $"{worst} ms");
     }
 
+    [Theory]
+    [InlineData(10)]
+    [InlineData(600)]
+    public void Four_new_props_each_second_do_not_keep_the_far_one_waiting_forever(long rayMicros)
+    {
+        using var host = new Hosted(rayMicros);
+        var far = host.Place.Add(48, seen: true);
+        for (var i = 0; i < 12; i++)
+        {
+            for (var n = 0; n < 4; n++) host.Place.Add(1 + n, seen: true);
+            host.Run(0.95); // replenish just before the next pass, even with step rounding
+        }
+        Assert.Contains(far.Id, host.Place.Hits.Keys);
+        var hits = host.Place.Hits.Values.Order().ToArray();
+        for (var i = 4; i < hits.Length; i++) Assert.True(hits[i] - hits[i - 4] >= 1000);
+    }
+
     [Fact]
     public void Other_rays_using_every_other_step_do_not_lock_out_the_same_player()
     {

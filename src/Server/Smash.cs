@@ -113,7 +113,7 @@ internal sealed class Smash
         public int ScanAt;
         public int Next;
         public int Hits;
-        public bool Done => !Active || Hits >= SmashRules.MaxTargetsPerStep || (!Scanning && Next >= InReach.Count);
+        public bool Done => !Active || (!Scanning && Next >= InReach.Count);
 
         public void Reset()
         {
@@ -149,9 +149,9 @@ internal sealed class Smash
         public Pass Near = new(), Rest = new();
         public bool RestFirst;
 
-        public bool Done => Near.Done && RestDone;
-        // four hits only end the rest's work for this second, not the rest
-        public bool RestDone => !Rest.Active || Rest.Next >= Rest.InReach.Count;
+        // Four hits end this second's work. Keep an unfinished list even when all four were near hits:
+        // the next second can bring another four new props in front of the same distant one.
+        public bool Done => (Near.Done && Rest.Done) || Near.Hits + Rest.Hits >= SmashRules.MaxTargetsPerStep;
 
         public void Deactivate()
         {
@@ -390,7 +390,7 @@ internal sealed class Smash
         // would never get to a target
         if (!passes.Near.Active || !passes.Near.Scanning)
         {
-            if (!passes.Near.Done && passes.RestDone) (passes.Near, passes.Rest) = (passes.Rest, passes.Near);
+            if (!passes.Near.Done && passes.Rest.Done) (passes.Near, passes.Rest) = (passes.Rest, passes.Near);
             passes.Near.Reset();
         }
         passes.Rest.Hits = 0;
@@ -403,7 +403,7 @@ internal sealed class Smash
     private void Slices(EntityId player, WorldPosition position, PlayerPasses passes, PersonalSettings s, SmashSwitches sw,
         SmashTable table, long now, ItemFilter? filter, bool cutSkipped)
     {
-        if (passes.RestDone || passes.Near.Done)
+        if (passes.Rest.Done || passes.Near.Done)
         {
             Slice(player, position, passes.Near.Done ? passes.Rest : passes.Near, s, sw, table, now, filter, cutSkipped);
         }
@@ -411,7 +411,8 @@ internal sealed class Smash
         {
             var (first, second) = passes.RestFirst ? (passes.Rest, passes.Near) : (passes.Near, passes.Rest);
             var before = (_stepRays, first.Next, first.ScanAt);
-            Slice(player, position, first, s, sw, table, now, filter, cutSkipped);
+            // When the older pass goes first, leave room for fresh nearby targets too.
+            Slice(player, position, first, s, sw, table, now, filter, cutSkipped, shareHits: passes.RestFirst);
             var work = LastRun;
             if (before != (_stepRays, first.Next, first.ScanAt)) passes.RestFirst = !passes.RestFirst;
             Slice(player, position, second, s, sw, table, now, filter, cutSkipped);
@@ -419,7 +420,7 @@ internal sealed class Smash
                 work.InspectMicros + LastRun.InspectMicros, Math.Max(work.SlowestInspect, LastRun.SlowestInspect), work.Stopped || LastRun.Stopped);
         }
         if (passes.Near.Done) passes.Near.Deactivate();
-        if (passes.RestDone) passes.Rest.Deactivate();
+        if (passes.Rest.Done) passes.Rest.Deactivate();
     }
 
     /// <summary>A prop a player built (any kind), or a buildable prop the switch or a nearby base leaves: the counter log
@@ -547,7 +548,7 @@ internal sealed class Smash
     /// first, spending at most <see cref="RunBudgetMicros"/> per server step across candidate filtering and target
     /// inspection.</summary>
     private void Slice(EntityId player, WorldPosition position, Pass pass, PersonalSettings s, SmashSwitches sw, SmashTable table, long now,
-        ItemFilter? filter, bool cutSkipped)
+        ItemFilter? filter, bool cutSkipped, bool shareHits = false)
     {
         if (_stepMicros >= RunBudgetMicros)
         {
@@ -690,6 +691,7 @@ internal sealed class Smash
         var stopped = false;
         // the pass's own 4, and no more than 4 in the last second (the previous pass may have hit late in its second)
         var room = Math.Min(SmashRules.MaxTargetsPerStep - pass.Hits, HitsLeft(player, now));
+        if (shareHits) room = Math.Min(room, 1);
         for (; pass.Next < inReach.Count; pass.Next++)
         {
             var e = inReach[pass.Next];

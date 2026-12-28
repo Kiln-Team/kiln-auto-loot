@@ -943,9 +943,10 @@ internal sealed class LootServer
     // SmashStep's players in this step, in turn order (kept to spare a list a step)
     private readonly List<(EntityId Entity, PlayerLoot State)> _smashOrder = [];
 
-    /// <summary>A new Smash pass once per second per player (the smash rhythm); a pass that did not finish in its server
-    /// step goes on in the next ones (Smash.Resume) until it finishes. All players' smashing shares one step's
-    /// time and rays (Smash.BeginStep), and the players take turns going first.</summary>
+    /// <summary>A new Smash pass once per second per player (the smash rhythm), also while the last one is not finished
+    /// (Smash.Run keeps its rest; 0.2.39 waited for the end); what is left goes on in the steps between (Smash.Resume).
+    /// All players' smashing shares one step's time and rays (Smash.BeginStep), and the players take turns going
+    /// first.</summary>
     private void SmashStep(long usedMicros)
     {
         if (_loop is null || _config is null) return;
@@ -957,10 +958,10 @@ internal sealed class LootServer
         for (var i = 0; i < _smashOrder.Count; i++)
         {
             var (entity, state) = _smashOrder[(first + i) % _smashOrder.Count];
-            var pending = _smash.Pending(entity);
-            if (!pending && now < state.NextSmashMs) continue;
+            var due = now >= state.NextSmashMs;
+            if (!due && !_smash.Pending(entity)) continue;
             if (!_loop.Acts(entity)) continue;   // nothing before their own settings
-            if (!pending) state.NextSmashMs = now + 1000;
+            if (due) state.NextSmashMs = now + 1000;
             if (Kiln.Players.Find(entity) is not { State: PlayerState.InGame, IsDead: false, Position: { } at })
             {
                 _smash.PlayerLeft(entity);   // dead or not in the game: no unfinished pass carries on
@@ -983,7 +984,7 @@ internal sealed class LootServer
             }
             var started = LootLoop.StopwatchMicros();
             var cutSkipped = _hold.Covers(entity);   // a tree with a skipped item comes down only while its drops are held
-            if (!pending) _smash.Run(entity, at, state.Settings, limits, state.Filter, cutSkipped);
+            if (due) _smash.Run(entity, at, state.Settings, limits, state.Filter, cutSkipped);
             else _smash.Resume(entity, at, state.Settings, limits, state.Filter, cutSkipped);
             var spent = LootLoop.StopwatchMicros() - started;
             if (spent > LootLoop.SlowStepMicros && _loop.SlowLineDue(now))

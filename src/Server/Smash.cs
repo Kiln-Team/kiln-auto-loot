@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Smashing props, felling trees, smashing bee hives around each player once per second.
 // LootServer starts a pass (Run) once per second per player on the tick thread, and calls Resume in the next server steps
-// while that pass is not finished (Pending).
+// while there is something left to look at (Pending). What a pass had not looked at when the next one begins at the nearest
+// target goes on beside it (PlayerPasses).
 //
 // C# picks the targets (the template's kind from Data.Smash, read from the game, the switches, the player's two states) and runs a
 // one-target program per hit (SmashHit). Because the loop runs in C#:
@@ -12,7 +13,14 @@
 //     most MaxRayMicrosPerStep (a quarter of the game's shared ray budget, Kiln.Queries: 64 rays and 500 us a step for
 //     every mod and every creature's sight), and a pass stops for the step when either is spent or the game refuses a
 //     ray (BudgetExceeded); then it goes on from there in the next step, even if discovery takes over a second.
-//     LootServer.SmashStep lets the players take turns going first (BeginStep). Before 0.2.12 the rest waited for the
+//     LootServer.SmashStep lets the players take turns going first (BeginStep).
+//   - what is near is looked at again each second, and what is far still gets its turn (0.2.40): a new pass begins at the
+//     nearest target every second, and the part the last one had not reached goes on beside it, the two taking turns
+//     (PlayerPasses). A target that needs both of its rays has them in two steps when the first alone used up what the
+//     game gives a step (500 us; players' PCs take 60 us to 1.6 ms for one). Until 0.2.38 a new pass dropped the rest of
+//     the last, so the far end was never reached; in 0.2.39 a pass that was not finished kept the next one waiting, a
+//     second for each target whose second ray the game refused: a boulder beside the player stood for minutes.
+//     Before 0.2.12 the rest waited for the
 //     next second's pass, which began again at the nearest target: with more props out of sight near the player than
 //     one step's rays cover (a cellar or the next room of a ruin, inside 15 m), every pass spent its rays on the same
 //     nearest hidden ones, their answers ran out before the pass came back to them, and props in plain view behind them
@@ -72,6 +80,7 @@ internal sealed class Smash
     public const long HiddenKeepMs = 5_000;
     public const double SightStillMetres = 1.0;
     public const long SightRetryMs = 5_000;      // a target's check did not answer: left this long, then asked again
+    private const long UnansweredMs = 1_000;     // a pass whose rays are all refused waits this long at a target
     // Where a check looks, from the player's eye: the prop itself (0.6 m above its origin, the middle of a barrel or a
     // crate), then, only when that is blocked or does not answer, the point 1.5 m above it (all that was looked at
     // before 0.2.12). Both are in the target's own origin column, never moved sideways past a wall (as SightTrace's
@@ -90,8 +99,8 @@ internal sealed class Smash
         public readonly List<EntityId> InReach = [];
         public readonly List<(double Dist, EntityId Id)> HitsBuf = [];
         public readonly List<(double Dist, SmashTarget Target, SmashKind Kind)> Wanted = [];
-        public int WaitingAt;
-        public long WaitUntilMs;
+        /// <summary>Since when no ray of this pass was answered (-1: the last one was).</summary>
+        public long UnansweredSinceMs;
         public bool Active;
         public bool HasCandidates;
         public bool LivePositions;
@@ -110,7 +119,7 @@ internal sealed class Smash
             InReach.Clear();
             HitsBuf.Clear();
             Wanted.Clear();
-            WaitingAt = -1;
+            UnansweredSinceMs = -1;
             ScanAt = 0;
             Next = 0;
             Hits = 0;
@@ -125,18 +134,40 @@ internal sealed class Smash
         }
     }
 
+    /// <summary>A player's two looks around: <see cref="Near"/> begins at the nearest target every second,
+    /// <see cref="Rest"/> is what an earlier one had not reached when the next began. They share the step's time and rays
+    /// and take turns going first, so a target that comes into view beside the player is looked at in the next second and
+    /// the farthest one still within a bounded time: at least every other step works on the rest, and the rest only
+    /// gets shorter until it is done.</summary>
+    private sealed class PlayerPasses
+    {
+        public Pass Near = new(), Rest = new();
+        public bool RestFirst;
+
+        public bool Done => Near.Done && RestDone;
+        // four hits only end the rest's work for this second, not the rest
+        public bool RestDone => !Rest.Active || Rest.Next >= Rest.InReach.Count;
+
+        public void Deactivate()
+        {
+            Near.Deactivate();
+            Rest.Deactivate();
+        }
+    }
+
     private static readonly Comparison<(double Dist, EntityId Id)> CompareHitDist = (a, b) => a.Dist.CompareTo(b.Dist);
     private static readonly Comparison<(double Dist, SmashTarget Target, SmashKind Kind)> CompareWantedDist =
         (a, b) => a.Dist.CompareTo(b.Dist);
 
-    // per player: the pass that is not finished yet
-    private readonly Dictionary<uint, Pass> _passes = new();
+    // per player: the passes that are not finished yet
+    private readonly Dictionary<uint, PlayerPasses> _passes = new();
     // per player: when their latest hits went out, oldest first (at most MaxTargetsPerStep in any second)
     private readonly Dictionary<uint, Queue<long>> _recentHits = new();
     // this server step (BeginStep): smashing's time, rays and ray time, every player's pass together; whose turn it is
     private long _stepMicros, _stepRayMicros;
     internal long StepMicros => _stepMicros;
     private int _stepRays, _turn;
+    private bool _stepRefused;   // the game refused a ray in this step: it lets no other in before the next one
 
     internal RunWork LastRun { get; private set; }
 
@@ -165,9 +196,10 @@ internal sealed class Smash
     // per target: its template and serial from its first Spawn.Inspect, when a Run last saw it, and who placed it (read
     // once, the first time its template is a smash target; null until then)
     private readonly Dictionary<uint, (Guid Template, ulong Serial, long Stamp, long SeenMs, PropOrigin? Origin)> _known = new();
-    // per player and target: what line of sight said, until when, and when and from where it was asked
+    // per player and target: what line of sight said, until when, and when and from where it was asked. BodyOnly: the
+    // answer at the prop itself alone, kept for the look's second ray (the game had none left in that step).
     private readonly Dictionary<(uint Player, uint Target),
-        (long Until, ulong Serial, long Stamp, Sight Answer, long AskedMs, WorldPosition From)> _sight = new();
+        (long Until, ulong Serial, long Stamp, Sight Answer, long AskedMs, WorldPosition From, bool BodyOnly)> _sight = new();
     private long _lastKnownPrune;
 
     private readonly ISmashWorld _world;
@@ -305,7 +337,8 @@ internal sealed class Smash
         _lastPrune = 0;
     }
 
-    /// <summary>Once per second per player, tick thread: starts a new pass (an unfinished one of this player is dropped).
+    /// <summary>Once per second per player, tick thread: starts a new pass at the nearest target; what an unfinished one of
+    /// this player had not looked at goes on beside it.
     /// Does nothing when auto loot (s.Looting, F9) or s.Smash is off or the limits forbid it. Only targets the player can
     /// see are hit where line of sight decides, else only those inside the height window (heightAbove / heightBelow).
     /// <paramref name="filter"/>: the player's skip list, only list and gather focus (PlayerLoot.Filter); a tree that
@@ -340,10 +373,41 @@ internal sealed class Smash
             return;
         }
         PruneTries(now);
-        if (!_passes.TryGetValue(player.Value, out var pass)) _passes[player.Value] = pass = new Pass();
-        pass.Reset();
-        Slice(player, position, pass, s, sw, table, now, filter, cutSkipped);
-        if (pass.Done) pass.Deactivate();
+        if (!_passes.TryGetValue(player.Value, out var passes)) _passes[player.Value] = passes = new PlayerPasses();
+        // a pass still going through the list of candidates (a big world, a slow PC) goes on: begun again each second it
+        // would never get to a target
+        if (!passes.Near.Active || !passes.Near.Scanning)
+        {
+            if (!passes.Near.Done && passes.RestDone) (passes.Near, passes.Rest) = (passes.Rest, passes.Near);
+            passes.Near.Reset();
+        }
+        passes.Rest.Hits = 0;
+        Slices(player, position, passes, s, sw, table, now, filter, cutSkipped);
+    }
+
+    /// <summary>One server step of a player's passes. The one that went second goes first in the next step, unless the
+    /// first got nothing done in this one: another player's pass or the loot loop had used up the step, and with turns
+    /// handed on all the same one of the two could be first only in steps like that.</summary>
+    private void Slices(EntityId player, WorldPosition position, PlayerPasses passes, PersonalSettings s, SmashSwitches sw,
+        SmashTable table, long now, ItemFilter? filter, bool cutSkipped)
+    {
+        if (passes.RestDone || passes.Near.Done)
+        {
+            Slice(player, position, passes.Near.Done ? passes.Rest : passes.Near, s, sw, table, now, filter, cutSkipped);
+        }
+        else
+        {
+            var (first, second) = passes.RestFirst ? (passes.Rest, passes.Near) : (passes.Near, passes.Rest);
+            var before = (_stepRays, first.Next, first.ScanAt);
+            Slice(player, position, first, s, sw, table, now, filter, cutSkipped);
+            var work = LastRun;
+            if (before != (_stepRays, first.Next, first.ScanAt)) passes.RestFirst = !passes.RestFirst;
+            Slice(player, position, second, s, sw, table, now, filter, cutSkipped);
+            LastRun = new RunWork(Math.Max(work.InReach, LastRun.InReach), work.Looked + LastRun.Looked, work.New + LastRun.New,
+                work.InspectMicros + LastRun.InspectMicros, Math.Max(work.SlowestInspect, LastRun.SlowestInspect), work.Stopped || LastRun.Stopped);
+        }
+        if (passes.Near.Done) passes.Near.Deactivate();
+        if (passes.RestDone) passes.Rest.Deactivate();
     }
 
     /// <summary>A prop a player built (any kind), or a buildable prop the switch or a nearby base leaves: the counter log
@@ -430,30 +494,30 @@ internal sealed class Smash
         _stepMicros = usedMicros > 0 ? usedMicros : 0;
         _stepRayMicros = 0;
         _stepRays = 0;
+        _stepRefused = false;
         if (players <= 0) return _turn = 0;
         return _turn = (_turn + 1) % players;
     }
 
     /// <summary>The player has a pass that goes on in the next server step (call <see cref="Resume"/> then).</summary>
-    public bool Pending(EntityId player) => _passes.TryGetValue(player.Value, out var pass) && !pass.Done;
+    public bool Pending(EntityId player) => _passes.TryGetValue(player.Value, out var passes) && !passes.Done;
 
-    /// <summary>The next server step of the player's unfinished pass, tick thread; the switches, the limits and the save
+    /// <summary>The next server step of the player's unfinished passes, tick thread; the switches, the limits and the save
     /// zone are checked again, the radius and the height window from <paramref name="position"/> (where the player is
-    /// now). Keep the cursor even on a slow server so the end of the list gets a turn.</summary>
+    /// now).</summary>
     public void Resume(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null,
         bool cutSkipped = false)
     {
-        if (!_passes.TryGetValue(player.Value, out var pass) || !pass.Active) return;
+        if (!_passes.TryGetValue(player.Value, out var passes) || passes.Done) return;
         var now = _nowMs();
         var sw = SmashSwitches.Of(s, limits);
         if (sw.Off || Table.Count == 0 || _world.InSaveZone(player))
         {
-            pass.Deactivate();
+            passes.Deactivate();
             LastRun = default;
             return;
         }
-        Slice(player, position, pass, s, sw, Table, now, filter, cutSkipped);
-        if (pass.Done) pass.Deactivate();
+        Slices(player, position, passes, s, sw, Table, now, filter, cutSkipped);
     }
 
     private static void CopyCandidates(IReadOnlyList<EntityId> src, List<EntityId> dst)
@@ -680,17 +744,16 @@ internal sealed class Smash
             if (dist > sw.Radius) continue;
             if (sightDecides)
             {
+                var rays = _stepRays;
                 var seen = Look(player, target, position, now);
+                if (_stepRays > rays) pass.UnansweredSinceMs = -1;
                 if (seen == Sight.Later)
                 {
-                    // A permanently unavailable ray must not pin the pass. Give it the original one-second
-                    // retry window, then leave this prop for the next pass without authorizing a blind hit.
-                    if (pass.WaitingAt != pass.Next)
-                    {
-                        pass.WaitingAt = pass.Next;
-                        pass.WaitUntilMs = now + 1000;
-                    }
-                    else if (now >= pass.WaitUntilMs) continue;
+                    // no ray left in this step: the target keeps its place. When none was answered for a second, one
+                    // target a step is left for the next pass (never hit blind), so rays that never come do not hold
+                    // the pass here for good.
+                    if (pass.UnansweredSinceMs < 0) pass.UnansweredSinceMs = now;
+                    else if (now - pass.UnansweredSinceMs >= UnansweredMs) pass.Next++;
                     stopped = true;
                     break;
                 }
@@ -782,21 +845,24 @@ internal sealed class Smash
     /// left (0.2.22; the height window judged it before), kept <see cref="SightRetryMs"/> (after <see cref="SightCacheMs"/> only while the
     /// player stays put); before the review a body check that did not answer went to the height window without asking
     /// the point above, which 0.2.11 would have found blocked. Later: this server step's rays are spent (smashing's
-    /// share, <see cref="MaxRaysPerStep"/> and <see cref="MaxRayMicrosPerStep"/>, or the game's budget), nothing is
-    /// kept (both are asked again in the next step).</summary>
+    /// share, <see cref="MaxRaysPerStep"/> and <see cref="MaxRayMicrosPerStep"/>, or the game's budget); the next step
+    /// asks again, only at the point above when the prop itself was already found blocked (0.2.40; where one ray takes
+    /// longer than all the game gives a step, both in one step never came).</summary>
     private Sight Look(EntityId player, in SmashTarget t, WorldPosition position, long now)
     {
         var key = (player.Value, t.Entity.Value);
-        if (_sight.TryGetValue(key, out var c) && c.Until > now && c.Serial == t.Serial && c.Stamp == t.Stamp &&
-            (now - c.AskedMs < SightCacheMs || c.From.DistanceTo(position) <= SightStillMetres)) return c.Answer;
+        var kept = _sight.TryGetValue(key, out var c) && c.Until > now && c.Serial == t.Serial && c.Stamp == t.Stamp;
+        if (kept && !c.BodyOnly && (now - c.AskedMs < SightCacheMs || c.From.DistanceTo(position) <= SightStillMetres)) return c.Answer;
+        var half = kept && c.BodyOnly && c.From.DistanceTo(position) <= SightStillMetres;
         // a look takes up to two rays: with fewer left of smashing's share in this step it waits for the next
-        if (_stepRays + 2 > MaxRaysPerStep || _stepRayMicros >= MaxRayMicrosPerStep) return Sight.Later;
-        var body = Ray(player, t.Entity, BodySightHeight);
+        if (_stepRefused || _stepRays + (half ? 1 : 2) > MaxRaysPerStep || _stepRayMicros >= MaxRayMicrosPerStep) return Sight.Later;
+        var body = half ? c.Answer : Ray(player, t.Entity, BodySightHeight);
         var answer = body;
         var blockedTwice = false;
         if (body is Sight.Hidden or Sight.Unknown)
         {
             var above = Ray(player, t.Entity, AboveSightHeight);
+            if (above == Sight.Later && !half) _sight[key] = (now + SightCacheMs, t.Serial, t.Stamp, body, now, position, true);
             blockedTwice = body == Sight.Hidden && above == Sight.Hidden;
             answer = above switch
             {
@@ -832,7 +898,7 @@ internal sealed class Smash
             Sight.Hidden when blockedTwice => HiddenKeepMs,
             _ => SightCacheMs,
         };
-        _sight[key] = (now + keep, t.Serial, t.Stamp, answer, now, position);
+        _sight[key] = (now + keep, t.Serial, t.Stamp, answer, now, position, false);
         return answer;
     }
 
@@ -843,7 +909,8 @@ internal sealed class Smash
         var t0 = _micros();
         var answer = _world.LineOfSight(player, target, height);
         _stepRayMicros += _micros() - t0;
-        if (answer != Sight.Later) _stepRays++;
+        if (answer == Sight.Later) _stepRefused = true;
+        else _stepRays++;
         return answer;
     }
 

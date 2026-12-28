@@ -46,6 +46,9 @@ internal sealed class LootLoop
     public const long StepBudgetMicros = 4_000;    // a scan's work per server step; the rest goes on in the next steps
     public const long SlowStepMicros = 50_000;     // a step over this leaves a "slow scan" line in kiln.log ...
     public const long SlowLineGapMs = 60_000;      // ... at most one a minute
+    /// <summary>What the mod does not know is looked up again after this long (and up to the spread later, so not all in
+    /// one scan): its template may have been read too early, or its id may name something else by now.</summary>
+    public const long UnknownAgainMs = 10_000, UnknownSpreadMs = 5_000;
     public const long LivestockEveryMs = 5_000;    // a farm animal's inventory is read once per 5 s (it refills in minutes)
     public const int LivestockMemory = 512;        // farm animals remembered per player before the stale ones are dropped
 
@@ -68,7 +71,7 @@ internal sealed class LootLoop
     private readonly Dictionary<EntityId, PlayerLoot> _players = new();
     // per entity: what Spawn.Inspect said (its identity for the keys, the rule, the template) and its SpawnTime, which
     // tells a new entity under a reused id from the one before
-    private readonly Dictionary<EntityId, (ulong Serial, TemplateRule? Rule, long Scan, Guid? Template, long Stamp)> _templates = new();
+    private readonly Dictionary<EntityId, (ulong Serial, TemplateRule? Rule, long Scan, Guid? Template, long Stamp, long AgainMs)> _templates = new();
     private readonly CritterWatch _critters = new();
     private readonly CritterWatch _fish = new("fish");
     // what a corpse, chest or creature pile kept and why: one kiln.log line per target (a report of corpses "never
@@ -175,7 +178,7 @@ internal sealed class LootLoop
         Func<long>? micros = null)
     {
         _micros = micros ?? StopwatchMicros;
-        _index = new CandidateIndex(game, clock, _micros);
+        _index = new CandidateIndex(game, clock, _micros) { NewOnList = e => _templates.Remove(e) };
         _calls = new GameCalls(game, _micros);
         _game = _calls;
         _clock = clock;
@@ -2335,9 +2338,9 @@ internal sealed class LootLoop
     {
         // the game hands a freed id to the next new entity (a corpse, a drop): a SpawnTime that changed is another one
         var stamp = _game.SpawnStamp(e);
-        if (_templates.TryGetValue(e, out var c) && c.Stamp == stamp)
+        if (_templates.TryGetValue(e, out var c) && c.Stamp == stamp && _clock.NowMs < c.AgainMs)
         {
-            _templates[e] = (c.Serial, c.Rule, _scanNumber, c.Template, c.Stamp);
+            _templates[e] = c with { Scan = _scanNumber };
             return (KeyOf(e, c.Serial), c.Rule);
         }
         var inspectStart = _micros();
@@ -2359,7 +2362,9 @@ internal sealed class LootLoop
         // Kiln's serial names what Kiln spawned; anything else is told apart by its SpawnTime (per-target state is keyed
         // by both, so a new entity under an old id starts afresh)
         var serial = info.Serial != 0 ? info.Serial : (ulong)(stamp ^ (stamp >> 32));
-        _templates[e] = (serial, rule, _scanNumber, info.Template, stamp);
+        var again = rule is not null ? long.MaxValue
+            : _clock.NowMs + UnknownAgainMs + (long)((ulong)e.Value * 2654435761u % (ulong)UnknownSpreadMs);
+        _templates[e] = (serial, rule, _scanNumber, info.Template, stamp, again);
         return (KeyOf(e, serial), rule);
     }
 

@@ -73,6 +73,9 @@ internal sealed class Smash
     public const int MaxRaysPerStep = 16;
     public const long MaxRayMicrosPerStep = 125;
     public const long KnownForgetMs = 2_500;     // a template kept for a target no Run saw this long is read again
+    /// <summary>What is no smash target is looked up again after this long (and up to the spread later, so not all in one
+    /// step): its template may have been read too early, or its id may name something else by now.</summary>
+    public const long UnknownAgainMs = 10_000, UnknownSpreadMs = 5_000;
     public const long SightCacheMs = 1_500;      // a line-of-sight answer per player and target is kept this long
     // ...and one blocked at both points up to HiddenKeepMs while the player stays within SightStillMetres of where it
     // was asked: a player standing in a ruin room is not asked about the cellar below every 1.5 s, so the pass gets on
@@ -104,6 +107,7 @@ internal sealed class Smash
         public bool Active;
         public bool HasCandidates;
         public bool LivePositions;
+        public long ListGen;       // which list the candidates are a copy of (_candidatesGen)
         public bool Scanning;
         public int ScanAt;
         public int Next;
@@ -195,7 +199,7 @@ internal sealed class Smash
     private readonly Func<long> _micros;
     // per target: its template and serial from its first Spawn.Inspect, when a Run last saw it, and who placed it (read
     // once, the first time its template is a smash target; null until then)
-    private readonly Dictionary<uint, (Guid Template, ulong Serial, long Stamp, long SeenMs, PropOrigin? Origin)> _known = new();
+    private readonly Dictionary<uint, (Guid Template, ulong Serial, long Stamp, long SeenMs, long AskedMs, PropOrigin? Origin)> _known = new();
     // per player and target: what line of sight said, until when, and when and from where it was asked. BodyOnly: the
     // answer at the prop itself alone, kept for the look's second ray (the game had none left in that step).
     private readonly Dictionary<(uint Player, uint Target),
@@ -221,7 +225,7 @@ internal sealed class Smash
         public bool WasFar;
         public bool Mobile;
         public long NextReadMs;
-        public long LastSeenGen;
+        public long LastSeenGen;   // the newest list it was on (_candidatesGen)
     }
     private readonly Dictionary<uint, SmashPos> _posCache = new();
     private readonly List<uint> _posPruneBuf = [];
@@ -299,7 +303,11 @@ internal sealed class Smash
         _posCache.Remove(id);
         var known = _known.Remove(id);
         var tried = _tries.Remove(id);
-        if (!known && !tried) return;
+        if (known || tried) ForgetSight(id);
+    }
+
+    private void ForgetSight(uint id)
+    {
         foreach (var player in _passes.Keys) _sight.Remove((player, id));
     }
 
@@ -569,6 +577,7 @@ internal sealed class Smash
                 }
                 // Snapshot into the pass's own buffer: KilnSmashWorld.Candidates() reuses one List on its next call.
                 CopyCandidates(_candidates, pass.Candidates);
+                pass.ListGen = _candidatesGen;
                 pass.HasCandidates = true;
                 if (pass.Candidates.Count > 0 && needRefresh)
                 {
@@ -593,7 +602,14 @@ internal sealed class Smash
             {
                 var e = candidates[pass.ScanAt++];
                 ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(_posCache, e.Value, out var exists);
-                entry.LastSeenGen = _candidatesGen;
+                if (exists && entry.LastSeenGen + 1 < pass.ListGen)
+                {
+                    // it was off the list for a while: where it is and what it is are read anew
+                    entry = default;
+                    exists = false;
+                    if (_known.Remove(e.Value)) ForgetSight(e.Value);
+                }
+                entry.LastSeenGen = Math.Max(entry.LastSeenGen, pass.ListGen);
                 var needRead = pass.LivePositions || !exists || !entry.HasPos || entry.Mobile ||
                     DistSq(entry.Pos, position) <= nearRadiusSq || now >= entry.NextReadMs;
                 if (needRead)
@@ -682,11 +698,12 @@ internal sealed class Smash
             SmashTarget? found;
             PropOrigin? origin = null;
             var originKept = false;
-            if (_known.TryGetValue(e.Value, out var k) && k.Stamp == _world.SpawnStamp(e))
+            if (_known.TryGetValue(e.Value, out var k) && k.Stamp == _world.SpawnStamp(e) &&
+                (now - k.AskedMs < UnknownAgainMs + (long)(e.Value * 2654435761u % UnknownSpreadMs) || table.TryGet(k.Template, out _)))
             {
                 found = _world.TryGetPosition(e, out var here) ? new SmashTarget(e, k.Template, k.Serial, here, k.Stamp) : null;
                 if (found is null) _known.Remove(e.Value);
-                else _known[e.Value] = (k.Template, k.Serial, k.Stamp, now, k.Origin);
+                else _known[e.Value] = k with { SeenMs = now };
                 origin = k.Origin;
                 originKept = origin is not null;
             }
@@ -698,7 +715,7 @@ internal sealed class Smash
                 fresh++;
                 inspectMicros += took;
                 if (took > slowest) slowest = took;
-                if (found is { } f) _known[e.Value] = (f.Template, f.Serial, f.Stamp, now, null);
+                if (found is { } f) _known[e.Value] = (f.Template, f.Serial, f.Stamp, now, now, null);
             }
             if (found is not { } target || !table.TryGet(target.Template, out var kind))
             {

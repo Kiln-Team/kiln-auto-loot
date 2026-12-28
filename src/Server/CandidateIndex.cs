@@ -100,6 +100,10 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
     public int Finds, Reads, Entities;
     public long FindMicros, ReadMicros, SlowestFind, SlowestRead;
 
+    /// <summary>Told of each entity that is on a list now and was not on that list's last one (0.2.40): what is known of
+    /// it is read anew.</summary>
+    public Action<EntityId>? NewOnList { get; set; }
+
     /// <summary>Marks cached component lists dirty so the next scan refreshes them via World.Find.</summary>
     public void MarkDirty() => _dirty = true;
 
@@ -240,9 +244,9 @@ internal sealed class CandidateIndex(IGame game, IClock clock, Func<long> micros
             var id = ids[i];
             found.Ids.Add(id);
             found.CurrSet.Add(id);
-            if (hadIds && !found.PrevSet.Contains(id) &&
-                _positions.TryGetValue(id, out var old) && old.LastReadScan != _scanNumber)
-                _positions.Remove(id);
+            if (!hadIds || found.PrevSet.Contains(id)) continue;
+            NewOnList?.Invoke(id);
+            if (_positions.TryGetValue(id, out var old) && old.LastReadScan != _scanNumber) _positions.Remove(id);
         }
         found.LastEntityCount = _entityCount;
         SnapshotPlayers(found.LastPlayerPositions);

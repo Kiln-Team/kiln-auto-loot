@@ -114,6 +114,45 @@ public sealed class SightTurnTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void A_visible_pickup_gets_a_turn_even_among_visible_empty_chests()
+    {
+        var g = new Ground(hidden: 0, rayMicros: 600);
+        for (var i = 0; i < 45; i++)
+            g.Rig.Game.Add(LoopRig.Chest, 1 + i * 0.01, [LootLoop.InventoryComponent]).Slots = [];
+        var far = g.Rig.Game.Add(LoopRig.Twig, 48, [], pickupItem: 1);
+        g.Run(30, () => g.Taken(far));
+        Assert.True(g.Taken(far), $"still waiting after {g.Rays} rays");
+    }
+
+    [Theory]
+    [InlineData(50)]
+    [InlineData(100)]
+    public void A_player_still_waiting_keeps_their_place_when_other_players_targets_keep_changing(int metres)
+    {
+        // The server clamps settings to 50 m. Exercise the scheduler alone at twice that distance too.
+        var turns = new SightTurns();
+        var far = new SightTurns.Want(1, 1, null, false, metres);
+        for (uint scan = 0; scan < 200; scan++)
+        {
+            turns.Begin();
+            turns.Step(scan * 200);
+            // One answer available. Entries for moving players can be gone before their next scan.
+            var answered = false;
+            for (uint i = 0; i < 64; i++)
+            {
+                var near = new SightTurns.Want(2 + i % 8, scan * 64 + i, null, false, 1);
+                if (!turns.May(near, out _)) continue;
+                if (answered) turns.Refused(near, stepSpent: true);
+                else { turns.Answered(near); answered = true; }
+            }
+            if (!turns.May(far, out _)) continue;
+            if (!answered) return;
+            turns.Refused(far, stepSpent: true);
+        }
+        Assert.Fail("A changing list used up the waiting history of a stationary player.");
+    }
+
+    [Fact]
     public void A_visible_pickup_behind_ten_hidden_ones_with_one_ray_a_step_is_taken()
     {
         // 0.2.39's shorter scans asked the first of the ten again each time its answer had run out; 0.2.38 needed two

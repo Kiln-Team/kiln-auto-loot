@@ -16,6 +16,8 @@ internal sealed class StateLines(Action<string> line)
     private readonly Dictionary<EntityId, long> _due = new();
     private readonly Dictionary<EntityId, string> _said = new();
     private readonly List<EntityId> _now = [];
+    private readonly Dictionary<EntityId, int> _numbers = new();
+    private int _lastNumber;
 
     /// <summary>The player's settings, profile or focus may be others now. <paramref name="waitMs"/>: for a player who just
     /// joined, whose game may still send its own settings.</summary>
@@ -25,12 +27,15 @@ internal sealed class StateLines(Action<string> line)
     {
         _due.Remove(player);
         _said.Remove(player);
+        _numbers.Remove(player);
     }
 
     public void Clear()
     {
         _due.Clear();
         _said.Clear();
+        _numbers.Clear();
+        _lastNumber = 0;
     }
 
     /// <summary>Each server step; free while nothing changed.</summary>
@@ -51,11 +56,13 @@ internal sealed class StateLines(Action<string> line)
 
     /// <summary>The line. <paramref name="s"/>: the settings in effect, after the server's limits. <paramref name="profile"/>:
     /// null when this server does not know it (a guest's profiles stay in their own game).</summary>
-    public static string Text(EntityId player, PersonalSettings s, string? profile, string? focus)
+    public string Text(EntityId player, PersonalSettings s, string? profile, string? focus)
     {
+        // These numbers are local to this world's log. Never print a player or entity id here.
+        if (!_numbers.TryGetValue(player, out var number)) _numbers[player] = number = ++_lastNumber;
         static string On(bool b) => b ? "on" : "off";
         return string.Create(CultureInfo.InvariantCulture,
-            $"state: player {player}: looting {On(s.Looting)}, smashing {On(s.Smash)}, ground loot {On(s.GroundLoot)}, " +
+            $"state: player {number}: looting {On(s.Looting)}, smashing {On(s.Smash)}, ground loot {On(s.GroundLoot)}, " +
             $"stones {On(s.Stones)}, visible only {On(s.VisibleOnly)}, radius {s.Radius:0.#} m, corpses only {On(s.CorpsesOnly)}, " +
             $"profile {(profile is null ? "not known here" : $"\"{LootServer.SkipText(profile)}\"")}, " +
             $"gather focus {focus ?? "off"}, only list {On(s.ItemFilter == FilterMode.Only)}");

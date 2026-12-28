@@ -51,11 +51,11 @@ public sealed class StateLineTests : IDisposable
     [Fact]
     public void One_line_at_the_start_and_one_after_each_change_without_the_counter_log()
     {
-        Hand(new PersonalSettings { Looting = false, Radius = 50 }, "My settings");
+        Hand(new PersonalSettings { Looting = false, Radius = 50 }, "mine");
         Run(5);
         Assert.Equal(["state: player 1: looting off, smashing on, ground loot on, stones on, visible only on, radius 50 m, " +
                       "corpses only off, profile \"My settings\", gather focus off, only list off"], _lines);
-        Hand(new PersonalSettings { Radius = 50, ItemFilter = FilterMode.Only, OnlyList = "Twigs" }, "Wood & sticks");
+        Hand(new PersonalSettings { Radius = 50, ItemFilter = FilterMode.Only, OnlyList = "Twigs" }, "wood");
         Run(5);
         Assert.Equal(2, _lines.Count);
         Assert.Contains("looting on", _lines[1]);
@@ -95,11 +95,31 @@ public sealed class StateLineTests : IDisposable
     }
 
     [Fact]
+    public void A_custom_profile_can_contain_private_text_that_must_stay_out_of_the_report()
+    {
+        Hand(new PersonalSettings(), "private text 123456789");
+        Run(5);
+        Assert.DoesNotContain("private text", Assert.Single(_lines));
+        Assert.DoesNotContain("123456789", _lines[0]);
+    }
+
+    [Fact]
+    public void The_state_line_numbers_players_locally_instead_of_printing_an_entity_id()
+    {
+        var guest = new EntityId(790020);
+        _kiln.Run(() => _server.SetLocalPersonal(guest, new PersonalSettings()));
+        Run(5);
+        Assert.StartsWith("state: player 1: ", Assert.Single(_lines));
+        Assert.DoesNotContain("790020", _lines[0]);
+    }
+
+    [Fact]
     public void A_profile_name_cannot_start_a_line_of_its_own()
     {
         Hand(new PersonalSettings(), "a\nstate: player 2: \"b\"");
         Run(5);
-        Assert.Contains("profile \"a state: player 2: \\\"b\\\"\"", Assert.Single(_lines));
+        Assert.Contains("profile \"custom\"", Assert.Single(_lines));
+        Assert.DoesNotContain("player 2", _lines[0]);
     }
 
     [Fact]
@@ -116,6 +136,6 @@ public sealed class StateLineTests : IDisposable
         state.Step(60_000, _ => "y");
         Assert.Single(_lines);
         Assert.Contains("profile not known here, gather focus \"Twigs\"",
-            StateLines.Text(new EntityId(7), new PersonalSettings(), null, "\"Twigs\""));
+            state.Text(new EntityId(7), new PersonalSettings(), null, "\"Twigs\""));
     }
 }

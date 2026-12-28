@@ -675,7 +675,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
             if (json == _sentJson && session == _sentSession) return;
             // in a hosted game the scheduler's tick thread is the server world's: hand over in-process
             if (session != KClient.ServerWorldSession || player != KClient.LocalPlayer) return;
-            server.SetLocalPersonal(player, mine, _book?.Active.Display(german: false));
+            server.SetLocalPersonal(player, mine, _book?.Active.Id);
             _sentJson = json;
             _sentSession = session;
             return;

@@ -6,6 +6,7 @@
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
+using Texts = KilnAutoLoot.Core.Texts;
 
 namespace KilnAutoLoot.Server;
 
@@ -177,12 +178,19 @@ internal sealed class LootServer
 
     /// <summary>The local player's settings, from the client part in a hosted game (same process). Tick thread. No skip
     /// ids: the server part reads the same Data as the hosting game, whose item table has the game's English and German
-    /// names, so the skip list matches here as it does in the window. <paramref name="profile"/>: the profile in use, for
+    /// names, so the skip list matches here as it does in the window. <paramref name="profileId"/>: the profile in use, for
     /// the state line in kiln.log.</summary>
-    public void SetLocalPersonal(EntityId player, PersonalSettings settings, string? profile = null)
+    public void SetLocalPersonal(EntityId player, PersonalSettings settings, string? profileId = null)
     {
         _hostPersonal = (player, settings.Clone());
-        _hostProfile = profile;
+        // Only fixed labels belong in reports. A custom name or id can contain private text.
+        _hostProfile = profileId switch
+        {
+            null => null,
+            "mine" => Texts.Get("profileMine", false),
+            _ when Client.BuiltInProfiles.IsBuiltIn(profileId) => Texts.Get("profile." + profileId, false),
+            _ => "custom",
+        };
         if (_loop is null) return;   // applied when the world starts
         _loop.SetPersonal(player, settings.Clone());
         SyncPickupHolds();
@@ -202,7 +210,7 @@ internal sealed class LootServer
         if (_loop is null || !_loop.Players.ContainsKey(player)) return null;
         var focus = _loop.FocusOf(player);
         var item = focus == 0 ? null : Data.Items.TryGet(focus, out var row) ? $"\"{ItemTable.DisplayOf(row, german: false)}\"" : $"item {focus}";
-        return StateLines.Text(player, _loop.SettingsOf(player), _hostPersonal?.Player == player ? _hostProfile : null, item);
+        return _state.Text(player, _loop.SettingsOf(player), _hostPersonal?.Player == player ? _hostProfile : null, item);
     }
 
     /// <summary>The host's own command (the gather focus key), from the client part in the same process. Tick thread.

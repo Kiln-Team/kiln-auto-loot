@@ -177,6 +177,23 @@ public sealed class InstallDefaultsTests : IDisposable
         Assert.Equal(InstallDefaults.Earlier, Read());
     }
 
+    [Theory]
+    [InlineData("kiln/data/kiln-auto-loot/profiles.json")]
+    [InlineData("kiln/config/kiln-auto-loot-server.json")]
+    public void A_profile_with_data_of_its_own_is_old_when_the_games_kiln_folder_has_files_from_before(string old)
+    {
+        // worlds are the same for every launcher profile: a new one must not cut the stacks in them
+        var game = Path.Combine(_folder, "game");
+        InstallDefaults Start() => InstallDefaults.Read(ConfigFolder, DataFolder, _ => { }, game);
+        Put(game, "enshrouded.exe", "");
+        Assert.Equal(InstallDefaults.New, Start());
+        Put(game, old, "{}");
+        Assert.Equal(InstallDefaults.Earlier, Start());
+        Put(Path.GetDirectoryName(Path.Combine(game, old))!, InstallDefaults.MarkFile, "");   // written by this version
+        Assert.Equal(InstallDefaults.New, Start());
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(game, "kiln"), "*", SearchOption.AllDirectories).Length);
+    }
+
     [Fact]
     public void Where_the_mark_cannot_be_written_the_old_defaults_stay_from_the_first_start_on()
     {

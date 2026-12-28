@@ -34,11 +34,16 @@ public sealed record InstallDefaults(int MaxStack, string AutoLootKey)
     /// <param name="configDirectory">Kiln's config folder (the launcher profile's, or kiln/config).</param>
     /// <param name="dataDirectory">The mod's data folder.</param>
     /// <param name="log">One line for kiln.log.</param>
-    public static InstallDefaults Read(string configDirectory, string dataDirectory, Action<string> log)
+    /// <param name="gameDirectory">The folder of the game's (or server's) exe: worlds are the same for every launcher profile,
+    /// so files from before in Kiln's usual folders there count too, for a new profile with settings and data of its own.
+    /// Only read.</param>
+    public static InstallDefaults Read(string configDirectory, string dataDirectory, Action<string> log, string? gameDirectory = null)
     {
         try
         {
-            if (FromBefore(configDirectory, ConfigFiles(configDirectory)) || FromBefore(dataDirectory, DataFiles(dataDirectory)))
+            var kiln = gameDirectory is null ? null : Path.Combine(gameDirectory, "kiln");
+            if (ConfigFromBefore(configDirectory) || DataFromBefore(dataDirectory) ||
+                (kiln is not null && (ConfigFromBefore(Path.Combine(kiln, "config")) || DataFromBefore(Path.Combine(kiln, "data", "kiln-auto-loot")))))
             {
                 log("defaults: Kiln Auto Loot was here before 0.2.40: what you never set stays as it was (stack size 9999, F9)");
                 return Earlier;
@@ -55,28 +60,26 @@ public sealed record InstallDefaults(int MaxStack, string AutoLootKey)
         }
     }
 
-    private static bool FromBefore(string directory, IEnumerable<string> ownFiles) =>
-        !File.Exists(Path.Combine(directory, MarkFile)) && ownFiles.Any();
-
-    /// <summary>The mod's settings files and the schemas Kiln keeps of them.</summary>
-    private static IEnumerable<string> ConfigFiles(string directory) =>
+    /// <summary>The mod's settings files, or the schemas Kiln keeps of them, without the mark.</summary>
+    private static bool ConfigFromBefore(string directory) => !Marked(directory) &&
         Files(directory).Concat(Files(Path.Combine(directory, ".schema")))
-            .Where(f => f.StartsWith("kiln-auto-loot", StringComparison.OrdinalIgnoreCase) && f.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
+            .Any(f => f.StartsWith("kiln-auto-loot", StringComparison.OrdinalIgnoreCase) && f.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>What the mod itself writes there. By name: Kiln unpacks the mod's package into a folder in there before the
-    /// mod loads, so "anything at all" would make every install an old one.</summary>
-    private static IEnumerable<string> DataFiles(string directory) =>
-        Files(directory).Where(f => f is "profiles.json" or "seen-notices.json" ||
-            f.StartsWith("game-data-", StringComparison.Ordinal) || (f.StartsWith("kiln-auto-loot", StringComparison.Ordinal) && f != MarkFile));
+    /// <summary>What the mod itself writes there, without the mark. By name: Kiln unpacks the mod's package into a folder in
+    /// there before the mod loads, so "anything at all" would make every install an old one.</summary>
+    private static bool DataFromBefore(string directory) => !Marked(directory) &&
+        Files(directory).Any(f => f is "profiles.json" or "seen-notices.json" ||
+            f.StartsWith("game-data-", StringComparison.Ordinal) || f.StartsWith("kiln-auto-loot", StringComparison.Ordinal));
+
+    private static bool Marked(string directory) => File.Exists(Path.Combine(directory, MarkFile));
 
     private static IEnumerable<string> Files(string directory) =>
         Directory.Exists(directory) ? Directory.EnumerateFiles(directory).Select(f => Path.GetFileName(f)) : [];
 
     private static void Mark(string directory)
     {
-        var path = Path.Combine(directory, MarkFile);
-        if (File.Exists(path)) return;
+        if (Marked(directory)) return;
         Directory.CreateDirectory(directory);
-        File.WriteAllText(path, MarkText);
+        File.WriteAllText(Path.Combine(directory, MarkFile), MarkText);
     }
 }

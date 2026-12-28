@@ -178,7 +178,7 @@ internal sealed class LootLoop
         Func<long>? micros = null)
     {
         _micros = micros ?? StopwatchMicros;
-        _index = new CandidateIndex(game, clock, _micros) { NewOnList = e => _templates.Remove(e) };
+        _index = new CandidateIndex(game, clock, _micros) { NewOnList = ForgetTemplate };
         _calls = new GameCalls(game, _micros);
         _game = _calls;
         _clock = clock;
@@ -2370,7 +2370,7 @@ internal sealed class LootLoop
         }
         if (inspected is not { } info)
         {
-            _templates.Remove(e);
+            ForgetTemplate(e);
             return null;
         }
         TemplateRule? rule = info.Template is { } g && _data.Templates.TryGet(g, out var r) ? r : null;
@@ -2418,7 +2418,20 @@ internal sealed class LootLoop
     {
         // removing while enumerating is allowed for Dictionary (since .NET Core 3.0); no list a scan
         foreach (var (e, c) in _templates)
-            if (c.Scan != _scanNumber) _templates.Remove(e);
+            if (c.Scan != _scanNumber) ForgetTemplate(e);
+    }
+
+    // Two things loaded from the save can have the same id, zero serial and zero stamp. A replacement must earn
+    // its own clear line of sight. A list change alone need not be a new visit (e.g. a chest changes its offer).
+    private void ForgetTemplate(EntityId e)
+    {
+        if (!_templates.Remove(e, out var old) || old.Rule is null) return;
+        var key = KeyOf(e, old.Serial);
+        foreach (var p in _players.Values)
+        {
+            p.Sight.Remove(key);
+            p.PendingSight.Remove(key);
+        }
     }
 
     internal static ulong KeyOf(EntityId e, ulong serial) => e.Value | ((serial & 0xffffffffUL) << 32);

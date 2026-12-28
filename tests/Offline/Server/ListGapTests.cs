@@ -38,6 +38,33 @@ public sealed class ListGapTests
         e.Components.Add(LootLoop.PickupComponent);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_replacement_on_a_new_list_cannot_use_the_previous_targets_clear_sight(bool absentForOneScan)
+    {
+        var rig = Rig();
+        var chest = rig.Game.Add(LoopRig.Chest, 2, [LootLoop.InventoryComponent]);
+        chest.Slots = [];
+        chest.SpawnStamp = 0;
+        chest.Serial = 0;
+        rig.Loop.Scan();
+        Assert.Equal(1, rig.Game.ActualSightRays);
+        if (absentForOneScan)
+        {
+            rig.Game.Remove(chest);
+            rig.ScanAfter(100);
+        }
+        var twig = rig.Game.Reuse(chest.Id, LoopRig.Twig, 2, [], pickupItem: 1);
+        twig.SpawnStamp = 0;
+        twig.Serial = 0;
+        twig.Sight = Sight.Hidden;
+        rig.Loop.NotifyWorldChanged(); // the lists refresh, but this id got no join
+        rig.ScanAfter(100);
+        Assert.Empty(rig.Game.Loots);
+        Assert.Equal(2, rig.Game.ActualSightRays);
+    }
+
     [Fact]
     public void What_is_new_on_a_list_is_looked_up_again()
     {

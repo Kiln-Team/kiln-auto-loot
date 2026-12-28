@@ -23,6 +23,13 @@ internal sealed class StateLines(Action<string> line)
     /// joined, whose game may still send its own settings.</summary>
     public void Changed(EntityId player, long nowMs, long waitMs = QuietMs) => _due[player] = nowMs + waitMs;
 
+    /// <summary>A scan, the starting player list or a window message can precede Joined. Don't postpone a line
+    /// that is already due, especially when personal settings arrived first.</summary>
+    public void FirstSeen(EntityId player, long nowMs)
+    {
+        if (!_said.ContainsKey(player)) _due.TryAdd(player, nowMs + LootLoop.SettingsWaitMs);
+    }
+
     public void Left(EntityId player)
     {
         _due.Remove(player);

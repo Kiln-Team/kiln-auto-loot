@@ -203,7 +203,7 @@ internal sealed class LootServer
     private string? _hostProfile;
     private Func<EntityId, string?>? _stateText;
 
-    private void StateChanged(EntityId player, long waitMs = StateLines.QuietMs) => _state.Changed(player, _clock.NowMs, waitMs);
+    private void StateChanged(EntityId player) => _state.Changed(player, _clock.NowMs);
 
     private string? StateText(EntityId player)
     {
@@ -341,7 +341,11 @@ internal sealed class LootServer
 #pragma warning disable KILN121 // kiln.players is in Needed, checked above
         Kiln.Players.Joined += OnJoined;
         Kiln.Players.Left += OnLeft;
-        foreach (var p in Kiln.Players.All) _loop.Join(p.Entity);
+        foreach (var p in Kiln.Players.All)
+        {
+            _loop.Join(p.Entity);
+            _state.FirstSeen(p.Entity, _clock.NowMs);
+        }
 #pragma warning restore KILN121
         if (_hostPersonal is { } lp)
         {
@@ -498,7 +502,7 @@ internal sealed class LootServer
         _loop.Join(p.Entity);
         var host = IsHostPlayer(p.Entity);
         if (host && _hostPersonal is { } lp && lp.Player == p.Entity) _loop.SetPersonal(lp.Player, lp.Settings.Clone());
-        StateChanged(p.Entity, LootLoop.SettingsWaitMs);   // sooner once their own settings are here
+        _state.FirstSeen(p.Entity, _clock.NowMs);
         SyncPickupHolds();
         if (host) SendInfo(p.Entity);
     }
@@ -567,7 +571,11 @@ internal sealed class LootServer
         if (_loop is null) return;
         var count = _loop.Players.Count;
         _loop.SetWindowOpen(player, open);
-        if (count != _loop.Players.Count) SyncPickupHolds();   // the window message can precede Joined
+        if (count != _loop.Players.Count)
+        {
+            _state.FirstSeen(player, _clock.NowMs);
+            SyncPickupHolds();
+        }
     }
 
     private static bool IsHostPlayer(EntityId player) => Kiln.Client.IsHosting && Kiln.Client.HasLocalPlayer && Kiln.Client.LocalPlayer == player;
@@ -644,7 +652,12 @@ internal sealed class LootServer
             {
                 var players = _loop.Players.Count;
                 _loop.Step(smashFirst ? _smash.StepMicros : 0);
-                if (players != _loop.Players.Count) SyncPickupHolds();   // first seen by the scan
+                if (players != _loop.Players.Count)
+                {
+                    foreach (var (player, state) in _loop.Players)
+                        if (!state.OwnSettings) _state.FirstSeen(player, _clock.NowMs);
+                    SyncPickupHolds();
+                }
             }
             TickSalvage(tick.Step);
             if (!smashFirst)

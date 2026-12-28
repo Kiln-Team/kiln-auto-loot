@@ -123,6 +123,16 @@ public sealed class StateLineTests : IDisposable
     }
 
     [Fact]
+    public void A_guest_seen_first_by_the_scan_gets_the_defaults_line_without_a_settings_message()
+    {
+        _rig.Game.AddPlayer();
+        Run(15);
+        Assert.Contains("profile not known here", Assert.Single(_lines));
+        Run(15);
+        Assert.Single(_lines);
+    }
+
+    [Fact]
     public void A_guest_without_settings_of_their_own_gets_a_line_after_the_wait_for_them()
     {
         var state = new StateLines(_lines.Add);

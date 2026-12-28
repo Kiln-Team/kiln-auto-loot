@@ -87,8 +87,9 @@ Debug-level and can be per attempt when Debug/Trace logging is enabled; the norm
 ## 1. Window and keys
 - [ ] F8 opens "Kiln Auto Loot <version>" with eight tabs (Salvage is new); switching tabs keeps the width; F8, Esc, the X and Close all
       close it; Esc does not also open the pause menu; while it is open the camera and movement don't react.
-- [ ] The status line says whether auto loot is on and names the F9 key; F9 flips it with a short note, also with the
-      window open. Rebinding F8/F9 in Kiln's Keys page works and the texts name the new key.
+- [ ] The status line says whether auto loot is on and names the auto loot key (Ctrl+F8 on a new install, F9 on one from
+      before 0.2.40); it flips auto loot with a short note, also with the window open. Ctrl+F8 does not open or close the
+      window, F8 alone does not flip auto loot. Rebinding both in Kiln's Keys page works and the texts name the new key.
 - [ ] Every setting has a tooltip; changes save at once (`kiln-auto-loot-client.json`); editing that file by hand
       updates the open window.
 - [ ] With the game in German: the window, the notes and the item names are German and nothing is cut off.
@@ -102,7 +103,7 @@ Debug-level and can be per attempt when Debug/Trace logging is enabled; the norm
       once (no doubled amounts on stones, mushrooms, fireflies, frogs).
 - [ ] Each group switch (ground loot, stones, collectibles, plants, critters, crops in the world, crops in a base, farm
       animal produce, fish) stops its group at once; pressing or holding E still takes a switched-off thing, also
-      beyond its group radius and with auto loot off (F9); the radius slider and a group radius larger than the general
+      beyond its group radius and with auto loot off; the radius slider and a group radius larger than the general
       one both work.
 - [ ] Old books the world placed (village and ruin furniture that gives Old Books) stay where they are with "Old
       books" off (the default). With it on they are picked up away from any base but stay while you stand in or near
@@ -201,8 +202,8 @@ Debug-level and can be per attempt when Debug/Trace logging is enabled; the norm
 - [ ] "Fell trees" on (test world!): trees, stumps and logs come down and drop wood; harvest trees (hazelnut, coffee)
       stay. "Smash bee hives": hives break, honey is picked up.
 - [ ] "Stones" off: rock boulders stay whole.
-- [ ] F9 (auto loot off) with "Smash things around me" still on: nothing breaks around you (0.1.7 kept smashing);
-      F9 again: smashing comes back.
+- [ ] Auto loot off (its key) with "Smash things around me" still on: nothing breaks around you (0.1.7 kept smashing);
+      the key again: smashing comes back.
 - [ ] Chandeliers, telescopes, showcases, doors, ladders and anything of a quest stay whole.
 - [ ] 0.2.27 (observe-only; off by default) "Bombs and explosive arrows mine" (Smashing page, off by default). kiln.log at the world's start:
       `blast mining: observing 5 blast programs and 2 explosions; vanilla digs are untouched`. On a slower PC
@@ -223,7 +224,10 @@ Debug-level and can be per attempt when Debug/Trace logging is enabled; the norm
       `world up ... maxStack=<the new value>` in kiln.log and the World tab shows it in the world.
 - [ ] In the main menu: switch a Looting switch in F8, quit the game from the main menu, start it again: the switch kept
       its new value. The skip list's item picker lists items in the main menu.
-- [ ] Stack size 9999 (default): wood and stone stack to 9999; 0 brings back the game's sizes; the number field and the
+- [ ] 0.2.40: a new install (no `kiln-auto-loot*` in the config folder, no `data/kiln-auto-loot`) hosts with `maxStack=0`
+      and the game's own stacks, also at the second start; kiln.log says `defaults: a new install since 0.2.40`. An update
+      from 0.2.39 with untouched settings keeps `maxStack=9999` and F9 (`defaults: Kiln Auto Loot was here before 0.2.40`).
+- [ ] Stack size 9999: wood and stone stack to 9999; 0 brings back the game's sizes; the number field and the
       -/+ buttons work.
 - [ ] Backpack cheat on: every backpack recipe gives the best backpack for 1 of each ingredient; off restores them.
 - [ ] Lowering "furthest radius" to 20 shows that the server caps your 40 m radius.

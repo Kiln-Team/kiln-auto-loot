@@ -27,6 +27,8 @@ public sealed class AutoLootMod : Mod
     {
         ModContext = Context;
         Scheduler = Context.Scheduler;
+        // before the parts register their settings and keys, which write the files this looks for
+        Core.InstallDefaults.Current = Core.InstallDefaults.Read(Config.Directory, Context.DataDirectory, Log.Info);
         Hub = new Net.ChannelHub();
         Hub.Open();
         var data = new Data();

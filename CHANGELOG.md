@@ -17,6 +17,10 @@
 - **A short note when a world starts and Auto Loot is off,** with your key: "Auto loot is off. F9 turns it on."
 - **`kiln.log` has one line per player with what is switched on** (looting, smashing, stones, radius, profile and so
   on), at the start and after a change. That makes it much easier to help you.
+- **New installs start with the game's own stack sizes.** Bigger stacks are off until you set a size on the
+  World page. If you already have Auto Loot, your stacks stay as they are.
+- **New installs turn auto loot on and off with Ctrl+F8.** F9 also opens ShroudForge's menu by default.
+  If you already have Auto Loot, your key stays as it is.
 - The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
 
 ## 0.2.39

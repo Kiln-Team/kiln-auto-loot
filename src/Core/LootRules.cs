@@ -36,7 +36,9 @@ public static class LootRules
     /// yield check, as its contents cannot always be read. <paramref name="inBase"/>: the player is in or near a base (GamePlayer.NearBase): ripe crops
     /// follow cropsInBase there (fields in a base may be decoration), crops elsewhere. A plant or ground template flagged
     /// grown (a world plant a planted crop grows into: algae, wheat, pumpkins) counts as a crop in a base (cropsInBase,
-    /// the crop radius) and as what it is elsewhere.
+    /// the crop radius) and as what it is elsewhere. An early world-named stage flagged growing is left alone
+    /// (<see cref="Verdict.StillGrowing"/>) whenever <paramref name="inBase"/> or <paramref name="inAltarBase"/> is
+    /// true, regardless of switches, radius, only mode or gather focus, and stays a wild plant elsewhere.
     /// <para>"Loot corpses only" (<see cref="PersonalSettings.CorpsesOnly"/>): only the corpse path, whatever the other
     /// switches say (they keep their values). Corpses (a dead enemy, an enemy's corpse, the parts and bones a creature
     /// leaves) are taken, also with corpses off; a boss or mini boss one as bosses says, an elite one as elites says
@@ -51,6 +53,8 @@ public static class LootRules
         noticeItem = 0;
         if (rule is null) return Verdict.UnknownTemplate;   // unknown = never
         var group = EffectiveGroup(rule, released);
+        if ((inBase || inAltarBase) && (rule.Flags & TemplateFlags.Growing) != 0 && group is Group.Plant or Group.Ground)
+            return Verdict.StillGrowing;
         if (inBase && (rule.Flags & TemplateFlags.Grown) != 0 && group is Group.Plant or Group.Ground) group = Group.Farm;
         var kind = group == Group.Corpse ? CorpseKind(rule.Flags) : DropSource.None;
         if (s.CorpsesOnly && group != Group.Corpse)

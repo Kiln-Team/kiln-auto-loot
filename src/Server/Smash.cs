@@ -274,6 +274,7 @@ internal sealed class Smash
     public const string NearBaseNote = "furniture players can build: left while you are near a base (your build cursor is in a build zone)";
     public const string PlacedNote = "a player built it: never smashed";
     public const string UnsureNote = "furniture players can build: left because who placed it could not be read (kiln.build had no answer)";
+    public const string CropInBaseNote = "a crop stage in a base: left standing";
     private const int MaxNotes = 4096;
     private readonly HashSet<uint> _inSaveZone = new();
     private readonly HashSet<(uint Player, Guid Template, string Why)> _noted = new();
@@ -757,6 +758,12 @@ internal sealed class Smash
             if (!SmashRules.Wants(kind, sw, from, _world, player, ref near))
             {
                 NoteLeft(player, target.Template, kind, sw, from, ref near);
+                continue;
+            }
+            if (table.IsCropStage(target.Template) && _world.InAltarBase(target.Position))
+            {
+                ProbeTrace.Note(e, "smash: still growing: left until it is ripe");
+                Note(player, target.Template, CropInBaseNote);
                 continue;
             }
             if (kind == SmashKind.Tree)

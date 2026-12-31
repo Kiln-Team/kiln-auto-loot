@@ -152,6 +152,11 @@ internal sealed class LootLoop
     private bool _moveCapSaid;
     private int _skipLeftLines;   // SkipLeftLine's lines in this world
     private bool _skipLeftCapSaid;
+    private int _growingLeftLines;   // GrowingLeftLine's lines in this world
+    private bool _growingLeftCapSaid;
+
+    /// <summary>Plain-words reason for "/autoloot near" and the counter log when an early crop stage stays in a base.</summary>
+    public const string StillGrowingNote = "still growing: left until it is ripe";
 
     /// <summary>Counter log lines (kiln-auto-loot.log, not kiln.log), written only while the server's counterLog is on;
     /// null = none. Tick thread.</summary>
@@ -515,6 +520,8 @@ internal sealed class LootLoop
         _moveCapSaid = false;
         _skipLeftLines = 0;
         _skipLeftCapSaid = false;
+        _growingLeftLines = 0;
+        _growingLeftCapSaid = false;
         _unread.Reset();
         _harvestStuck.Reset();
         _spotsSaid.Clear();
@@ -1236,6 +1243,7 @@ internal sealed class LootLoop
         Verdict.YieldIgnored => $"the {Thing(rule)} is on the skip list",
         Verdict.NotListed => $"the {Thing(rule)} is not on the only list",
         Verdict.NotFocus => "the gather focus is on another item",
+        Verdict.StillGrowing => StillGrowingNote,
         _ => v.ToString(),
     };
 
@@ -1280,18 +1288,23 @@ internal sealed class LootLoop
             UnreadLine(p, e, key, rule, d2, () => "it is boss loot, which Auto Loot always leaves for you");
             return;
         }
-        var verdict = LootRules.Decide(rule, released: true, d2, s, p.Filter, out var noticeItem, gp.NearBase);
-        if (verdict == Verdict.YieldIgnored && s.LootSkippedInBase && !p.Filter.Picks && _game.InAltarBase(at))
+        var checkedAltar = (rule.Flags & TemplateFlags.Growing) != 0 && !gp.NearBase;
+        var inAltarBase = checkedAltar && _game.InAltarBase(at);
+        var verdict = LootRules.Decide(rule, released: true, d2, s, p.Filter, out var noticeItem, gp.NearBase,
+            inAltarBase: inAltarBase);
+        if (verdict == Verdict.YieldIgnored && s.LootSkippedInBase && !p.Filter.Picks &&
+            (checkedAltar ? inAltarBase : _game.InAltarBase(at)))
         {
             verdict = Verdict.Allowed;
             noticeItem = 0;
         }
         if (verdict != Verdict.Allowed)
         {
-            ProbeTrace.Note(e, $"container: refused ({verdict})");
+            ProbeTrace.Note(e, verdict == Verdict.StillGrowing ? StillGrowingNote : $"container: refused ({verdict})");
             CountRefusal(p, verdict, noticeItem);
             if (!_unread.Told(key)) UnreadRefusalLine(p, e, key, rule, d2, verdict);
-            if (verdict == Verdict.YieldIgnored && noticeItem != 0 && Release.IsHarvest(rule)) SkipLeftLine(p, rule, noticeItem);
+            if (verdict == Verdict.StillGrowing) GrowingLeftLine(p, rule);
+            else if (verdict == Verdict.YieldIgnored && noticeItem != 0 && Release.IsHarvest(rule)) SkipLeftLine(p, rule, noticeItem);
             return;
         }
         if (Release.IsHarvest(rule) && !HarvestFits(p, gp, e, rule, out _))
@@ -1832,6 +1845,26 @@ internal sealed class LootLoop
         write($"loot: player {p.Entity} left {rule.Name}: it gives {ItemName(item)}, which is on your skip list");
     }
 
+    /// <summary>An early crop stage left in or near a base: one line per player and template in the counter log
+    /// (<see cref="CounterLine"/>, nothing while counterLog is off), capped at <see cref="MaxSkipLeftLines"/>.</summary>
+    private void GrowingLeftLine(PlayerLoot p, TemplateRule rule)
+    {
+        if (!_server.CounterLog || CounterLine is not { } write || p.GrowingLeftTold.Contains(rule.Guid)) return;
+        if (_growingLeftLines >= MaxSkipLeftLines)
+        {
+            if (!_growingLeftCapSaid)
+            {
+                _growingLeftCapSaid = true;
+                write($"loot: {MaxSkipLeftLines} \"still growing\" lines in this world; the rest are left out");
+            }
+            return;
+        }
+        if (p.GrowingLeftTold.Count >= PlayerLoot.SkipLeftMemory) return;
+        p.GrowingLeftTold.Add(rule.Guid);
+        _growingLeftLines++;
+        write($"loot: player {p.Entity} left {rule.Name}: {StillGrowingNote}");
+    }
+
     private void UnreadRefusalLine(PlayerLoot p, EntityId e, ulong key, TemplateRule rule, float d2, Verdict verdict) =>
         UnreadLine(p, e, key, rule, d2, () => CorpseRefusal(verdict, rule, p.Settings));
 
@@ -1928,14 +1961,25 @@ internal sealed class LootLoop
         // "Loot corpses only": a drop only enemies leave is a defeated enemy's; one other things drop too is when an
         // enemy fell near it
         var drop = s.CorpsesOnly ? CheckDropSource(rule.Flags, at) : DropSource.None;
+        var checkedAltar = (rule.Flags & TemplateFlags.Growing) != 0 && !gp.NearBase;
+        var inAltarBase = checkedAltar && _game.InAltarBase(at);
         var verdict = LootRules.Decide(JudgedBy(rule, liveItem, withInventory), released: false, d2, s, p.Filter, out var noticeItem,
-            gp.NearBase, drop);
-        var checkedAltar = false;
-        var inAltarBase = false;
+            gp.NearBase, drop, inAltarBase);
+        if (verdict == Verdict.StillGrowing)
+        {
+            ProbeTrace.Note(e, StillGrowingNote);
+            CountRefusal(p, verdict, noticeItem);
+            GrowingLeftLine(p, rule);
+            p.Pickups.Forget(key);
+            return;
+        }
         if (verdict == Verdict.YieldIgnored && s.LootSkippedInBase && !p.Filter.Picks)
         {
-            inAltarBase = _game.InAltarBase(at);
-            checkedAltar = true;
+            if (!checkedAltar)
+            {
+                inAltarBase = _game.InAltarBase(at);
+                checkedAltar = true;
+            }
             if (inAltarBase)
             {
                 verdict = Verdict.Allowed;
@@ -2082,6 +2126,7 @@ internal sealed class LootLoop
                 break;
             case Verdict.NotListed: Counters.NotListed++; break;
             case Verdict.NotFocus: Counters.NotFocus++; break;
+            case Verdict.StillGrowing: Counters.StillGrowing++; break;
         }
     }
 
@@ -2377,7 +2422,7 @@ internal sealed class LootLoop
         // Kiln's serial names what Kiln spawned; anything else is told apart by its SpawnTime (per-target state is keyed
         // by both, so a new entity under an old id starts afresh)
         var serial = info.Serial != 0 ? info.Serial : (ulong)(stamp ^ (stamp >> 32));
-        var again = rule is not null ? long.MaxValue
+        var again = rule is not null && (rule.Flags & TemplateFlags.Growing) == 0 ? long.MaxValue
             : _clock.NowMs + UnknownAgainMs + (long)((ulong)e.Value * 2654435761u % (ulong)UnknownSpreadMs);
         _templates[e] = (serial, rule, _scanNumber, info.Template, stamp, again);
         if (_changed.Count != 0 && _changed.Remove(e)) StartOver(KeyOf(e, serial));

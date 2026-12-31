@@ -25,32 +25,38 @@ internal enum SmashKind : byte
 
 internal sealed class SmashTable
 {
-    // the kinds and the trees' yields, swapped together
-    private sealed record Content(Dictionary<Guid, SmashKind> Kinds, Dictionary<Guid, IReadOnlyList<uint>> TreeYields);
+    // the kinds, the trees' yields, and the world-named crop stages, swapped together
+    private sealed record Content(Dictionary<Guid, SmashKind> Kinds, Dictionary<Guid, IReadOnlyList<uint>> TreeYields,
+        HashSet<Guid> CropStages);
 
     private volatile Content _content;
 
-    private SmashTable(Dictionary<Guid, SmashKind> byTemplate) => _content = new(byTemplate, []);
+    private SmashTable(Dictionary<Guid, SmashKind> byTemplate) => _content = new(byTemplate, [], []);
 
     /// <summary>A new table with nothing in it (each Data gets its own, filled once the game data is read).</summary>
     public static SmashTable Empty => new([]);
 
     public static SmashTable FromKinds(IEnumerable<KeyValuePair<Guid, SmashKind>> kinds,
-        IEnumerable<KeyValuePair<Guid, IReadOnlyList<uint>>>? treeYields = null)
+        IEnumerable<KeyValuePair<Guid, IReadOnlyList<uint>>>? treeYields = null,
+        IEnumerable<Guid>? cropStages = null)
     {
         var t = Empty;
-        t.Fill(kinds, treeYields);
+        t.Fill(kinds, treeYields, cropStages);
         return t;
     }
 
     /// <summary>Replaces the whole content: the kinds, and what each tree gives (<see cref="Core.Classification.TreeYields"/>).</summary>
-    public void Fill(IEnumerable<KeyValuePair<Guid, SmashKind>> kinds, IEnumerable<KeyValuePair<Guid, IReadOnlyList<uint>>>? treeYields = null)
+    public void Fill(IEnumerable<KeyValuePair<Guid, SmashKind>> kinds,
+        IEnumerable<KeyValuePair<Guid, IReadOnlyList<uint>>>? treeYields = null,
+        IEnumerable<Guid>? cropStages = null)
     {
         var map = new Dictionary<Guid, SmashKind>();
         foreach (var (g, k) in kinds) map[g] = k;
         var yields = new Dictionary<Guid, IReadOnlyList<uint>>();
         if (treeYields is not null) foreach (var (g, y) in treeYields) yields[g] = y;
-        _content = new(map, yields);
+        var crops = new HashSet<Guid>();
+        if (cropStages is not null) foreach (var g in cropStages) crops.Add(g);
+        _content = new(map, yields, crops);
     }
 
     public IReadOnlyDictionary<Guid, SmashKind> All => _content.Kinds;
@@ -63,6 +69,10 @@ internal sealed class SmashTable
 
     /// <summary>What a tree gives when it is brought down (item ids); empty when it is not known.</summary>
     public IReadOnlyList<uint> TreeYield(Guid template) => _content.TreeYields.TryGetValue(template, out var y) ? y : [];
+
+    /// <summary>Whether <paramref name="template"/> is a world-named stage in a planted crop's stage list: left
+    /// standing inside an active Flame Altar base even when the player stands outside the build zone.</summary>
+    public bool IsCropStage(Guid template) => _content.CropStages.Contains(template);
 
     /// <summary>Test fixtures: lines "guid&lt;TAB&gt;kind&lt;TAB&gt;name"; '#' starts a comment line; an unknown kind or a
     /// bad GUID skips the line.</summary>

@@ -25,6 +25,7 @@ internal sealed class LootCounters
     public long GroupOff;             // refused: the player switched the group off
     public long OutOfRange;           // refused: outside the group's radius
     public long YieldSkipped;         // refused: a plant or bed that would give a skipped item
+    public long StillGrowing;         // refused: a planted crop's early stage in or near a base, left until it is ripe
     public long HeightOut;            // refused: above or below the player's height window
     public long RarityLow;            // left: gear below minGearRarity (on the ground or in a container slot)
     public long NotListed;            // left: not on the only list (itemFilter only)
@@ -82,7 +83,7 @@ internal sealed class LootCounters
         $"counters | scan: scans={Scans} rechecks={Rechecks} players={PlayerScans} settingsWaits={SettingsWaits} windowPauses={WindowPauses} " +
         $"enemyNear={EnemyNear} enemyPauses={EnemyPauses} looking={PlayersLooting} " +
         $"| targets: pickups={PickupsSeen} containers={ContainersSeen} unknown={UnknownTemplates} heldBack={ContainersHeldBack} " +
-        $"notReleased={NotReleased} groupOff={GroupOff} outOfRange={OutOfRange} yieldSkipped={YieldSkipped} " +
+        $"notReleased={NotReleased} groupOff={GroupOff} outOfRange={OutOfRange} yieldSkipped={YieldSkipped} stillGrowing={StillGrowing} " +
         $"height={HeightOut} rarity={RarityLow} notListed={NotListed} notFocus={NotFocus} noRoom={NoRoom} carryLimit={CarryLimited} harvestUnread={HarvestUnread} " +
         $"focusOn={FocusOn} commandsDropped={CommandsDropped} " +
         $"| containers: tries={ContainerTries} waiting={Waiting} harvested={AlreadyHarvested} accepts={Accepts} " +

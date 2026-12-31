@@ -328,6 +328,8 @@ internal sealed class LoopRig
     public static readonly Guid Flower = new("11111111-0000-0000-0000-000000000015");
     public static readonly Guid BossCorpse = new("11111111-0000-0000-0000-000000000018"); // a mini boss's corpse (0.2.26)
     public static readonly Guid EliteBossCorpse = new("11111111-0000-0000-0000-000000000019"); // flagged boss and elite
+    public static readonly Guid YoungCoffee = new("11111111-0000-0000-0000-00000000001a"); // early world-named crop stage (plant)
+    public static readonly Guid YoungPumpkin = new("11111111-0000-0000-0000-00000000001b"); // early world-named crop stage (pickup)
     public static readonly Guid Unknown = new("11111111-0000-0000-0000-0000000000ff");
 
     public const string TemplatesText =
@@ -354,7 +356,9 @@ internal sealed class LoopRig
         "11111111-0000-0000-0000-000000000014\tcorpse\telite\tLootContainer_Enemy_Skeleton_Elite_Test\t7\n" +
         "11111111-0000-0000-0000-000000000015\tground\t\tLootPickup_ChineseNewYear_flower_Test\t1,6\n" +
         "11111111-0000-0000-0000-000000000018\tcorpse\tboss\tLootContainer_Enemy_Fogger_Heavy_Berserker_Test\t7\n" +
-        "11111111-0000-0000-0000-000000000019\tcorpse\tboss,elite\tLootContainer_Enemy_Shroud_Elite_Boss_Test\t7\n";
+        "11111111-0000-0000-0000-000000000019\tcorpse\tboss,elite\tLootContainer_Enemy_Shroud_Elite_Boss_Test\t7\n" +
+        "11111111-0000-0000-0000-00000000001a\tplant\tgrown,growing\tScatter_Loot_Wetlands_Coffeetree_a_noharvest_Test\t1\n" +
+        "11111111-0000-0000-0000-00000000001b\tground\tgrown,growing\tScatter_Loot_coldheights_Pumpkin_01a_Test\t6\n";
 
     public static readonly string[] OfferInv = [LootLoop.OfferComponent, LootLoop.InventoryComponent];
 

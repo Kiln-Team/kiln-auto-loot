@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.41
+- **Planted crops in or near a base should now be left to grow until their last stage.** Many crops grow through
+  early stages that share templates with wild plants in the world: coffee, hazelnut, pumpkin, algae, ginger, taro,
+  shiitake, daylily, cattails, reed, papyrus, elderberry bush and steppe bush. Before, Auto Loot treated every such
+  stage as already ripe near a base and harvested it early (for young coffee and hazelnut plants, taking twigs and
+  removing the plant before it could ever bear fruit or nuts).
+- **Wild plants of those same early stages right inside or beside a base should now stay too** until you pick them
+  yourself with E or step away from the base, as the game uses the same templates for both. Away from any base they
+  are still gathered as before, and once a planted crop reaches its last stage (including refilling coffee and
+  hazelnut trees) it is harvested as before.
+- **"Cut down trees" should also leave planted crop stages standing inside a Flame Altar's build zone** even when
+  you stand outside the build zone with a wide radius.
+- The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
+
 ## 0.2.40
 - With **"Only what I can see"** on, nearby boulders and barrels should break sooner again. In 0.2.39 the mod
   could spend minutes checking hidden things before it looked beside you again.

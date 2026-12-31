@@ -46,6 +46,7 @@ internal static class ClassificationDump
         if ((f & TemplateFlags.Generic) != 0) parts.Add("generic");
         if ((f & TemplateFlags.Decor) != 0) parts.Add("decor");
         if ((f & TemplateFlags.Grown) != 0) parts.Add("grown");
+        if ((f & TemplateFlags.Growing) != 0) parts.Add("growing");
         if ((f & TemplateFlags.FromEnemy) != 0) parts.Add("fromenemy");
         if ((f & TemplateFlags.MaybeFromEnemy) != 0) parts.Add("maybeenemy");
         if ((f & TemplateFlags.Refill) != 0) parts.Add("refill");

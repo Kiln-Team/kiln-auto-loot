@@ -22,6 +22,10 @@ internal sealed record Classification(IReadOnlyList<TemplateRule> Templates, IRe
     /// (<see cref="SmashTargets.TreeYield"/>); a tree without a known yield is not in it. 0.2.24: a tree that would give a
     /// skipped item stays standing.</summary>
     public IReadOnlyDictionary<Guid, IReadOnlyList<uint>> TreeYields { get; init; } = new Dictionary<Guid, IReadOnlyList<uint>>();
+
+    /// <summary>Smash targets that are world-named stages of a planted crop's stage list (<see cref="CropRules.GrownStages"/>):
+    /// left standing inside an active Flame Altar base even when the player stands outside the build zone.</summary>
+    public IReadOnlySet<Guid> CropStages { get; init; } = new HashSet<Guid>();
 }
 
 internal static class GameRules
@@ -42,12 +46,15 @@ internal static class GameRules
 
         bool Usable(TemplateFacts t) => TemplateRules.IsWorkable(t.Name);
         var (enemyOnly, sharedEnemy) = TemplateRules.EnemyDrops(facts.Templates);
+        var grownStages = CropRules.GrownStages(facts.Templates);
+        var growingStages = CropRules.GrowingStages(facts.Templates);
         var context = new TemplateRules.Context
         {
             Items = items,
             Buildable = buildable,
             RipeCrops = CropRules.RipeStages(facts.Templates, Usable),
-            GrownStages = CropRules.GrownStages(facts.Templates),
+            GrownStages = grownStages,
+            GrowingStages = growingStages,
             Dropped = dropped,
             IsQuestItem = ItemRules.IsQuestItem,
             BossCorpse = TemplateRules.BossCorpses(facts.Templates),
@@ -59,6 +66,7 @@ internal static class GameRules
         var rules = new List<TemplateRule>();
         var worldOnly = new List<Guid>();
         var smash = new Dictionary<Guid, SmashKind>();
+        var cropStages = new HashSet<Guid>();
         var treeYields = new Dictionary<Guid, IReadOnlyList<uint>>();
         Dictionary<Guid, TemplateFacts>? byGuid = null;
         Dictionary<Guid, uint>? itemByGuid = null;
@@ -71,6 +79,7 @@ internal static class GameRules
             else if (TemplateRules.IsWorldLootOnly(t, context)) worldOnly.Add(t.Guid);
             if (SmashTargets.KindOf(t, buildable) is not { } k) continue;
             smash[t.Guid] = k;
+            if (grownStages.Contains(t.Guid)) cropStages.Add(t.Guid);
             if (k != SmashKind.Tree) continue;
             if (byGuid is null)
             {
@@ -86,6 +95,12 @@ internal static class GameRules
         foreach (var r in rules) foreach (var id in r.Yield) given.Add(id);
         var rows = facts.Items.Select(i => ItemRules.RowOf(i, given)).ToList();
         var quest = facts.Items.Where(ItemRules.IsQuestItem).Select(i => i.Id).Distinct().ToList();
-        return new Classification(rules, rows, quest, smash) { WorldLootOnly = worldOnly, BaitNotes = bait, TreeYields = treeYields };
+        return new Classification(rules, rows, quest, smash)
+        {
+            WorldLootOnly = worldOnly,
+            BaitNotes = bait,
+            TreeYields = treeYields,
+            CropStages = cropStages,
+        };
     }
 }

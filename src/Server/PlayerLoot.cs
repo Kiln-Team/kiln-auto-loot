@@ -14,6 +14,9 @@ internal sealed class PlayerLoot
     /// <summary>The (template, item) pairs whose skip-list line was written under the current settings.</summary>
     public HashSet<(Guid Template, uint Item)> SkipLeftTold { get; } = new();
 
+    /// <summary>The early-stage crop templates whose "still growing" counter-log line was written in this world.</summary>
+    public HashSet<Guid> GrowingLeftTold { get; } = new();
+
     public PlayerLoot(EntityId entity, IClock clock)
     {
         Entity = entity;

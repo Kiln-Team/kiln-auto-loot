@@ -8,7 +8,7 @@ namespace KilnAutoLoot;
 
 public sealed class AutoLootMod : Mod
 {
-    internal const string Version = "0.2.40";
+    internal const string Version = "0.2.41";
     internal const string Id = "kiln-auto-loot";
 
     private Server.LootServer? _server;
@@ -157,7 +157,7 @@ internal sealed record Data(Core.TemplateTable Templates, Core.ItemTable Items, 
         Templates.Fill(c.Templates, c.WorldLootOnly, c.BaitNotes);
         Items.Fill(c.Items);
         Quest.Fill(c.QuestItems);
-        Smash.Fill(c.Smash, c.TreeYields);
+        Smash.Fill(c.Smash, c.TreeYields, c.CropStages);
         Ready = true;
     }
 }

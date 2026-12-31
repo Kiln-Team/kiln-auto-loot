@@ -67,6 +67,9 @@ public static class TemplateRules
         public required ISet<Guid> RipeCrops { get; init; }
         /// <summary>World plants a planted crop grows into (<see cref="CropRules.GrownStages"/>): flagged grown.</summary>
         public ISet<Guid> GrownStages { get; init; } = new HashSet<Guid>();
+        /// <summary>Early world-named stages of a planted crop (<see cref="CropRules.GrowingStages"/>): flagged growing
+        /// beside grown so they stay untouched in or near a base until they are ripe.</summary>
+        public ISet<Guid> GrowingStages { get; init; } = new HashSet<Guid>();
         /// <summary>Templates other templates drop as pickups (mined resources falling to the ground).</summary>
         public required ISet<Guid> Dropped { get; init; }
         public required Func<ItemFacts, bool> IsQuestItem { get; init; }
@@ -175,8 +178,11 @@ public static class TemplateRules
     public static TemplateRule? Classify(TemplateFacts t, Context c)
     {
         var r = RuleOf(t, c);
-        if (r is { Group: Group.Plant or Group.Ground } && c.GrownStages.Contains(t.Guid))
-            r = r with { Flags = r.Flags | TemplateFlags.Grown };
+        if (r is { Group: Group.Plant or Group.Ground })
+        {
+            if (c.GrownStages.Contains(t.Guid)) r = r with { Flags = r.Flags | TemplateFlags.Grown };
+            if (c.GrowingStages.Contains(t.Guid)) r = r with { Flags = r.Flags | TemplateFlags.Growing };
+        }
         if (r is { Group: Group.Ground or Group.Collectible })
         {
             if (c.EnemyOnlyDrops.Contains(t.Guid)) r = r with { Flags = r.Flags | TemplateFlags.FromEnemy };

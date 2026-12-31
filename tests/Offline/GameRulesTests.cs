@@ -470,8 +470,8 @@ public class CropRulesTests
         var altarL1 = Facts.T("Scatter_Loot_Altar_Ember_b", Facts.Bush);
         var altar = Facts.T("Home_Base_FlameAltar", ["Upgrade"], new() { ["Upgrade.stages"] = altarL1.Guid.ToString() });
         var c = Facts.Run([seed0, budsB, budsD, wild, pumpkin, plant, altarL1, altar]);
-        Assert.Equal((Group.Plant, TemplateFlags.Grown), (Facts.Rule(c, budsB)?.Group, Facts.Rule(c, budsB)?.Flags));
-        Assert.Equal((Group.Plant, TemplateFlags.Grown), (Facts.Rule(c, budsD)?.Group, Facts.Rule(c, budsD)?.Flags));
+        Assert.Equal((Group.Plant, TemplateFlags.Grown | TemplateFlags.Growing), (Facts.Rule(c, budsB)?.Group, Facts.Rule(c, budsB)?.Flags));
+        Assert.Equal((Group.Plant, TemplateFlags.Grown | TemplateFlags.Growing), (Facts.Rule(c, budsD)?.Group, Facts.Rule(c, budsD)?.Flags));
         Assert.Equal(Group.Ground, Facts.Rule(c, pumpkin)?.Group);
         Assert.True((Facts.Rule(c, pumpkin)!.Flags & TemplateFlags.Grown) != 0);
         Assert.Equal(TemplateFlags.None, Facts.Rule(c, wild)?.Flags);

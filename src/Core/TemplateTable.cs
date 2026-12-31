@@ -72,6 +72,7 @@ public sealed class TemplateTable
             if (flagText.Contains("generic", StringComparison.Ordinal)) flags |= TemplateFlags.Generic;
             if (flagText.Contains("decor", StringComparison.Ordinal)) flags |= TemplateFlags.Decor;
             if (flagText.Contains("grown", StringComparison.Ordinal)) flags |= TemplateFlags.Grown;
+            if (flagText.Contains("growing", StringComparison.Ordinal)) flags |= TemplateFlags.Growing;
             if (flagText.Contains("fromenemy", StringComparison.Ordinal)) flags |= TemplateFlags.FromEnemy;
             if (flagText.Contains("maybeenemy", StringComparison.Ordinal)) flags |= TemplateFlags.MaybeFromEnemy;
             if (flagText.Contains("refill", StringComparison.Ordinal)) flags |= TemplateFlags.Refill;

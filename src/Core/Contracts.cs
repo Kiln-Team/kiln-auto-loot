@@ -32,12 +32,14 @@ public enum Group { Unknown, Ground, Collectible, Plant, Farm, Corpse, Chest, Bo
 /// defeated enemy dropped only where one fell (LootRules.DropSourceOf). Both count only for "Loot corpses only".
 /// <see cref="Refill"/>: a planted fruit, nut or coffee tree whose own inventory refills over time
 /// (InteractionLootRefill): read and taken slot by slot on the livestock cadence, never harvest-once, requiring
-/// inventory access permission.</summary>
+/// inventory access permission. <see cref="Growing"/>: an early world-named stage of a planted crop's stage list
+/// (beside <see cref="Grown"/>): left to grow in or near a base until it reaches its last stage, taken as a wild
+/// plant elsewhere.</summary>
 [Flags]
 public enum TemplateFlags
 {
     None = 0, Stone = 1, Swarm = 2, Boss = 4, Elite = 8, Animal = 16, Drop = 32, Generic = 64, Decor = 128, Grown = 256,
-    FromEnemy = 512, MaybeFromEnemy = 1024, Refill = 2048,
+    FromEnemy = 512, MaybeFromEnemy = 1024, Refill = 2048, Growing = 4096,
 }
 
 /// <summary>Whether a pickup is what a defeated enemy dropped ("Loot corpses only" takes those with the corpses):
@@ -63,6 +65,8 @@ public enum Verdict
     NotListed,
     /// <summary>Gather focus: the target does not give the focus item.</summary>
     NotFocus,
+    /// <summary>An early growth stage of a planted crop in or near a base: left until it is ripe.</summary>
+    StillGrowing,
 }
 
 /// <summary>The visit table's answer for a container target.</summary>

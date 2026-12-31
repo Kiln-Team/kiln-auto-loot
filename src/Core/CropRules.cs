@@ -63,6 +63,32 @@ public static class CropRules
         return grown;
     }
 
+    /// <summary>Early world-named stages of a planted crop: templates in a crop's stage list ("Plant_Growth" names)
+    /// that are not growth stages by name and are not the last stage of any crop's stage list. A template that is the
+    /// last stage of one crop and an early stage of another counts as ripe and is left out. In or near a base these
+    /// stages are left to grow until they are ripe; away from any base they remain wild plants.</summary>
+    public static HashSet<Guid> GrowingStages(IReadOnlyList<TemplateFacts> templates)
+    {
+        var names = new Dictionary<Guid, string>();
+        foreach (var t in templates) names.TryAdd(t.Guid, t.Name);
+        var early = new HashSet<Guid>();
+        var last = new HashSet<Guid>();
+        foreach (var plant in templates)
+        {
+            if (!IsGrowthStage(plant)) continue;
+            var stages = StagesOf(plant);
+            if (stages.Count == 0) continue;
+            for (var i = 0; i < stages.Count - 1; i++)
+                if (names.TryGetValue(stages[i], out var n) && !n.Contains("plant_growth", StringComparison.OrdinalIgnoreCase))
+                    early.Add(stages[i]);
+            var end = stages[^1];
+            if (names.TryGetValue(end, out var endName) && !endName.Contains("plant_growth", StringComparison.OrdinalIgnoreCase))
+                last.Add(end);
+        }
+        early.ExceptWith(last);
+        return early;
+    }
+
     /// <summary>For each crop, its last harvest stage: the last stage of its growth list when that can be harvested, else
     /// (for harvest stages no list names) the highest stage number of the name.</summary>
     public static HashSet<Guid> RipeStages(IReadOnlyList<TemplateFacts> templates, Func<TemplateFacts, bool> usable)
